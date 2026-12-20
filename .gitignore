@@ -2,3 +2,12 @@ node_modules/
 dist/
 .expo/
 .env*
+
+/android/
+/ios/
+*.jks
+*.keystore
+*.aab
+*.apk
+*.pem
+*service-account*.json

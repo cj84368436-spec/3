@@ -29,6 +29,8 @@ with sync_playwright() as p:
   wait('끄적끄적 그리고 있어요')
   t.reload()
   wait('그림 완성')
+  t.reload()
+  wait('그림 완성')
   t.get_by_role('textbox').fill('오늘도 같이 산책, 좋았다 ᵔᴗᵔ')
   t.get_by_role('textbox').blur()
   shot('result')

@@ -1,0 +1,16 @@
+{
+  "build": {
+    "internal": {
+      "distribution": "internal",
+      "android": { "buildType": "apk" }
+    },
+    "playTest": {
+      "android": { "buildType": "app-bundle" },
+      "env": { "EXPO_PUBLIC_MODE": "play-test" }
+    },
+    "production": {
+      "android": { "buildType": "app-bundle" },
+      "env": { "EXPO_PUBLIC_MODE": "production" }
+    }
+  }
+}

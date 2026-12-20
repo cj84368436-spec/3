@@ -1,0 +1,342 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  AppState,
+  Platform,
+  Text,
+  TextInput,
+  Pressable,
+  View,
+} from "react-native";
+import "react-native-url-polyfill/auto";
+import { createClient, processLock } from "@supabase/supabase-js";
+import * as Secure from "expo-secure-store";
+import { File, Paths } from "expo-file-system";
+import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
+import { randomUUID } from "expo-crypto";
+import { fetch } from "expo/fetch";
+import type { Purchase } from "expo-iap";
+export const mode = process.env.EXPO_PUBLIC_MODE;
+export const connected =
+  Platform.OS !== "web" && (mode === "production" || mode === "play-test");
+const url = process.env.EXPO_PUBLIC_API_URL;
+const project = process.env.EXPO_PUBLIC_SUPABASE_URL;
+const key = process.env.EXPO_PUBLIC_SUPABASE_KEY;
+export const auth =
+  connected &&
+  project?.startsWith("https://") &&
+  url?.startsWith("https://") &&
+  key?.startsWith("sb_publishable_")
+    ? createClient(project, key, {
+        auth: {
+          lock: processLock,
+          detectSessionInUrl: false,
+          storage: {
+            getItem: Secure.getItemAsync,
+            setItem: Secure.setItemAsync,
+            removeItem: Secure.deleteItemAsync,
+          },
+        },
+      }).auth
+    : null;
+export type Account = {
+  balance: number;
+  play_id: string;
+  ai: boolean;
+  play: string | null;
+  job?: { id: string; state: string };
+};
+export async function api(path: string, body?: Uint8Array | string) {
+  const session = (await auth?.getSession())?.data.session;
+  if (!session) throw Error("로그인해 주세요.");
+  const timer = new AbortController(),
+    deadline = setTimeout(() => timer.abort(), 45000);
+  try {
+    const r = await fetch(url + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: {
+        Authorization: "Bearer " + session.access_token,
+        "Content-Type":
+          typeof body === "string" ? "application/json" : "image/jpeg",
+        "X-Consent": "v1",
+      },
+      body: body instanceof Uint8Array ? new Uint8Array(body).buffer : body,
+      signal: timer.signal,
+    });
+    if (!r.ok) throw Error(String(r.status));
+    if (r.status === 204) return;
+    if (r.headers.get("content-type")?.includes("image/png"))
+      return new Uint8Array(await r.arrayBuffer());
+    return r.json();
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+export function picture(name: string) {
+  return new File(Paths.document, name);
+}
+export async function submit(uri: string, id: string) {
+  const jpeg = await manipulateAsync(uri, [], {
+    format: SaveFormat.JPEG,
+    compress: 0.88,
+  });
+  const f = new File(jpeg.uri);
+  try {
+    await api("/jobs/" + id, await f.bytes());
+  } finally {
+    if (f.exists && uri !== jpeg.uri) f.delete();
+  }
+}
+export const newId = () => randomUUID();
+function Action({
+  label,
+  onPress,
+  disabled = false,
+}: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled}
+      onPress={onPress}
+      style={{
+        opacity: disabled ? 0.6 : 1,
+        padding: 14,
+        backgroundColor: "#cde4ff",
+        borderRadius: 18,
+      }}
+    >
+      <Text style={{ fontFamily: "bold", fontSize: 21, textAlign: "center" }}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+export function Login() {
+  const [email, set] = useState(""),
+    [otp, code] = useState(""),
+    [sent, send] = useState(false),
+    [busy, wait] = useState(false),
+    [message, msg] = useState("");
+  async function sign() {
+    if (!auth || busy) return;
+    wait(true);
+    try {
+      const params = { email: email.trim() };
+      const { error } = sent
+        ? await auth.verifyOtp({ ...params, token: otp.trim(), type: "email" })
+        : await auth.signInWithOtp(params);
+      if (error) throw error;
+      send(true);
+      msg("메일로 받은 인증번호를 입력해 주세요.");
+    } catch {
+      msg("이메일과 인증번호, 연결을 확인해 주세요.");
+    } finally {
+      wait(false);
+    }
+  }
+  if (!auth) return <Text>서버 연결 설정이 필요해요.</Text>;
+  return (
+    <View style={{ gap: 12 }}>
+      <Text>
+        필름을 보관할 이메일을 인증해 주세요. 같은 계정으로 다시 로그인하면
+        잔액을 불러와요.
+      </Text>
+      <TextInput
+        style={{ minHeight: 48, borderBottomWidth: 1 }}
+        autoCapitalize="none"
+        keyboardType={sent ? "number-pad" : "email-address"}
+        placeholder={sent ? "인증번호" : "이메일"}
+        value={sent ? otp : email}
+        onChangeText={sent ? code : set}
+      />
+      <Action
+        label={sent ? "로그인" : "인증번호 받기"}
+        onPress={sign}
+        disabled={busy}
+      />
+      {sent && (
+        <Action
+          label="이메일 다시 입력"
+          onPress={() => {
+            send(false);
+            code("");
+            msg("");
+          }}
+        />
+      )}
+      <Text>{message}</Text>
+    </View>
+  );
+}
+const items = [
+  { id: "kkeujeok.film.12", n: 12, price: "1,500원" },
+  { id: "kkeujeok.film.30", n: 30, price: "3,300원" },
+];
+export function useFilmShop({
+  account,
+  refresh,
+}: {
+  account: Account | undefined;
+  refresh: () => void;
+}) {
+  const [prices, set] = useState<Record<string, string>>({}),
+    [message, msg] = useState(""),
+    [busy, wait] = useState(false);
+  const lock = useRef(false);
+  const enabled =
+    Platform.OS === "android" &&
+    !!account &&
+    account.play === mode &&
+    process.env.EXPO_PUBLIC_ENABLE_PLAY === "yes";
+  const iap = enabled
+    ? (require("expo-iap") as typeof import("expo-iap"))
+    : null;
+  function end(s: string) {
+    msg(s);
+    lock.current = false;
+    wait(false);
+  }
+  useEffect(() => {
+    if (!iap) return;
+    let alive = true;
+    const processing = new Set<string>();
+    async function verify(p: Purchase) {
+      const token = p.purchaseToken;
+      if (p.purchaseState === "pending") {
+        lock.current = true;
+        wait(true);
+        msg("결제 대기 중이에요. 승인 후 다시 확인해 주세요.");
+        return;
+      }
+      if (!token || p.purchaseState !== "purchased")
+        return end("구매 상태를 확인해 주세요.");
+      if (processing.has(token)) return;
+      processing.add(token);
+      try {
+        const { status } = await api("/play", JSON.stringify({ token }));
+        if (alive) {
+          refresh();
+          end(
+            status === "credited"
+              ? "필름을 확인했어요."
+              : status === "pending"
+                ? "결제 승인 대기 중이에요."
+                : "취소됐어요.",
+          );
+        }
+      } catch {
+        if (alive)
+          end("구매 확인이 지연되고 있어요. 구매 내역을 다시 확인해 주세요.");
+      } finally {
+        processing.delete(token);
+      }
+    }
+    const a = iap.purchaseUpdatedListener(verify),
+      b = iap.purchaseErrorListener((e) =>
+        end(
+          e.code === "user-cancelled"
+            ? "결제를 취소했어요."
+            : "결제하지 못했어요. 구매 내역을 확인해 주세요.",
+        ),
+      );
+    async function restore() {
+      if (!iap) return;
+      try {
+        for (const p of await iap.getAvailablePurchases())
+          if (alive) await verify(p);
+        if (alive) refresh();
+      } catch {
+        end("Play 연결을 확인해 주세요.");
+      }
+    }
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active") restore();
+    });
+    iap
+      .initConnection()
+      .then(async () => {
+        if (!alive) return;
+        await restore();
+        const ps = await iap.fetchProducts({
+          type: "in-app",
+          skus: items.map((x) => x.id),
+        });
+        if (alive)
+          set(
+            Object.fromEntries((ps || []).map((x) => [x.id, x.displayPrice])),
+          );
+      })
+      .catch(() => end("Play 스토어 연결을 확인해 주세요."));
+    return () => {
+      alive = false;
+      a.remove();
+      b.remove();
+      sub.remove();
+      iap.endConnection().catch(() => {});
+    };
+  }, [iap, account?.play_id]);
+  async function buy(id: string) {
+    if (!iap || !account || lock.current) return;
+    lock.current = true;
+    wait(true);
+    msg("Play에서 구매를 확인해 주세요.");
+    try {
+      await iap.requestPurchase({
+        type: "in-app",
+        request: {
+          google: { skus: [id], obfuscatedAccountId: account.play_id },
+        },
+      });
+    } catch {
+      end("구매를 완료하지 못했어요.");
+    }
+  }
+  return (
+    <View style={{ gap: 12 }}>
+      <Text>구매한 필름은 만료되지 않아요.</Text>
+      {items.map((x) => (
+        <Action
+          key={x.id}
+          disabled={!enabled || !prices[x.id] || busy}
+          label={
+            "필름 " + x.n + "장 · " + (prices[x.id] || "예정가 " + x.price)
+          }
+          onPress={() => buy(x.id)}
+        />
+      ))}
+      <Text>
+        {message ||
+          (!enabled
+            ? "구매 기능이 잠겨 있어요."
+            : "Play에서 표시한 가격을 확인해 주세요.")}
+      </Text>
+      <Action
+        label="구매 내역 다시 확인"
+        onPress={async () => {
+          refresh();
+          if (iap)
+            try {
+              for (const p of await iap.getAvailablePurchases()) {
+                if (p.purchaseState === "pending") {
+                  msg("결제 승인 대기 중이에요.");
+                  return;
+                }
+                if (p.purchaseState === "purchased" && p.purchaseToken)
+                  await api(
+                    "/play",
+                    JSON.stringify({ token: p.purchaseToken }),
+                  );
+              }
+              refresh();
+              end("잔액을 다시 불러왔어요.");
+            } catch {
+              end("구매 내역을 확인할 수 없어요.");
+            }
+        }}
+      />
+    </View>
+  );
+}

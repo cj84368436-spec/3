@@ -1,0 +1,20 @@
+{
+  "name": "kkeujeok-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node api.mjs",
+    "test": "node --test *.test.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
+    "express": "^5.3.0",
+    "google-auth-library": "^11.4.1",
+    "postgres": "^4.3.0",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^19.0.0-beta.20",
+    "supertest": "^7.3.2"
+  }
+}

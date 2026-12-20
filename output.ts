@@ -3,9 +3,9 @@ import * as Media from "expo-media-library";
 import * as Share from "expo-sharing";
 import { Platform } from "react-native";
 export const art = require("./assets/walk.png");
-export async function output(share: boolean) {
+export async function output(share: boolean, local?: string) {
   const asset = await Asset.fromModule(art).downloadAsync();
-  const uri = asset.localUri || asset.uri;
+  const uri = local || asset.localUri || asset.uri;
   if (Platform.OS === "web") {
     if (share) {
       const file = new File([await (await fetch(uri)).blob()], "kkeujeok.png", {
@@ -26,7 +26,10 @@ export async function output(share: boolean) {
       return "이 기기에서는 공유할 수 없어요.";
     await Share.shareAsync(uri);
   } else {
-    if (!(await Media.requestPermissionsAsync(true)).granted)
+    if (
+      (Platform.OS !== "android" || Number(Platform.Version) < 33) &&
+      !(await Media.requestPermissionsAsync(true)).granted
+    )
       return "사진 저장 권한을 설정에서 허용해 주세요.";
     await Media.saveToLibraryAsync(uri);
     return "사진 앱에 저장했어요.";

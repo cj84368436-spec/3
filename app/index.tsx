@@ -1,5 +1,18 @@
+import {
+  api,
+  auth,
+  connected,
+  Login,
+  useFilmShop,
+  mode,
+  newId,
+  picture,
+  submit,
+  type Account,
+} from "../service";
 import React, { useState, useEffect, useRef } from "react";
 import {
+  BackHandler,
   View,
   Text,
   StyleSheet as S,
@@ -29,10 +42,15 @@ type Page =
   | "settings"
   | "film"
   | "delete";
-type Entry = { id: number; memo: string };
-type Data = { entries: Entry[]; film: number; pending: number };
-const key = "kkeujeok.demo.1",
-  sky = "#cde4ff",
+type Entry = { id: number; memo: string; file?: string };
+type Data = {
+  entries: Entry[];
+  film: number;
+  pending: number;
+  job?: string;
+  draft?: number;
+};
+const sky = "#cde4ff",
   ink = "#191919";
 const row = {
   flexDirection: "row",
@@ -114,8 +132,32 @@ function Title({ children }: { children: string }) {
   );
 }
 export default function App() {
+  const carry = useRef("");
+  const [uid, identify] = useState<string | null>(auth ? null : "");
+  useEffect(() => {
+    const listener = auth?.onAuthStateChange((_, session) =>
+      identify(session?.user.id || ""),
+    );
+    return () => listener?.data.subscription.unsubscribe();
+  }, []);
+  return uid === null ? null : <Diary key={uid} uid={uid} carry={carry} />;
+}
+function Diary({
+  uid,
+  carry,
+}: {
+  uid: string;
+  carry: React.MutableRefObject<string>;
+}) {
+  const key = connected
+    ? "kkeujeok.live." + mode + "." + uid
+    : "kkeujeok.demo.1";
+  const [account, update] = useState<Account>(),
+    [consent, agree] = useState(false);
+
   const [page, setPage] = useState<Page>("camera"),
     [data, set] = useState<Data>({ entries: [], film: 1, pending: 0 });
+  const balance = connected ? Math.max(0, account?.balance ?? 0) : data.film;
   const [message, msg] = useState(""),
     [photo, pic] = useState(""),
     [memo, write] = useState(""),
@@ -135,22 +177,168 @@ export default function App() {
     msg("");
     setPage(p);
     if (p !== "camera") start(false);
-    if (p !== "check") pic("");
+    if (p !== "check") {
+      pic("");
+      agree(false);
+    }
+  }
+  const shop = useFilmShop({ account, refresh });
+  async function refresh() {
+    if (!uid) return;
+    try {
+      const me: Account = await api("/me");
+      update(me);
+      return me;
+    } catch {
+      msg("서버 연결을 확인해 주세요. 필름에서 다시 확인할 수 있어요.");
+    }
   }
   useEffect(() => {
-    Storage.getItem(key)
-      .then((raw) => {
-        if (raw) {
-          const d = JSON.parse(raw);
-          set(d);
-          if (d.pending) go("busy");
+    let active = true;
+    async function load() {
+      const raw = await Storage.getItem(key);
+      if (!active) return;
+      const d: Data = raw ? JSON.parse(raw) : data;
+      set(d);
+      if (d.job || d.pending) go("busy");
+      else if (d.draft) {
+        select(d.draft);
+        go("result");
+      } else if (uid && carry.current) preview(carry.current);
+      carry.current = "";
+
+      loaded(true);
+      if (uid) {
+        const me = await refresh();
+        if (active && me?.job && !d.job) {
+          set((current) => ({ ...current, job: me.job?.id }));
+          go("busy");
         }
-        loaded(true);
-      })
-      .catch(() =>
-        msg("일기를 읽을 수 없어요. 저장 공간을 확인한 후 다시 열어 주세요."),
-      );
+      }
+    }
+    load().catch(() =>
+      msg("일기를 읽을 수 없어요. 저장 공간을 확인해 주세요."),
+    );
+    return () => {
+      active = false;
+    };
   }, []);
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (page === "camera") return false;
+      if (page !== "busy") back();
+      else if (connected) {
+        go("camera");
+        msg("필름에서 작업을 이어갈 수 있어요.");
+      }
+      return true;
+    });
+    return () => sub.remove();
+  }, [page]);
+  const sending = useRef(false);
+  async function begin() {
+    if (!connected)
+      return data.film
+        ? commit({ ...data, pending: Date.now() + 2000 }, "busy")
+        : go("film");
+    if (sending.current) return;
+    if (!uid) {
+      carry.current = photo;
+      return go("film");
+    }
+    if (data.job) return go("busy");
+    if (!account || !balance) {
+      go("film");
+      refresh();
+      return;
+    }
+    if (account.job) {
+      set({ ...data, job: account.job.id });
+      return go("busy");
+    }
+    if (!account.ai) return msg("이미지 변환이 잠겨 있어요.");
+    if (!consent) return agree(true);
+    sending.current = true;
+    const job = newId();
+    try {
+      await Storage.setItem(key, JSON.stringify({ ...data, job }));
+      const source = photo;
+      set({ ...data, job });
+      go("busy");
+      await submit(source, job);
+    } catch {
+      msg("전송 상태를 확인하고 있어요.");
+    } finally {
+      sending.current = false;
+    }
+  }
+  async function finish(file?: string) {
+    const now = Date.now();
+    const old = file ? data.entries.find((e) => e.file === file) : undefined;
+    const e = old || { id: now, memo: "", file };
+    select(e.id);
+    write(e.memo);
+    const saved = await commit(
+      {
+        ...data,
+        pending: 0,
+        job: undefined,
+        draft: e.id,
+        film: 0,
+        entries: old ? data.entries : [e, ...data.entries],
+      },
+      "result",
+    );
+    if (saved && file) {
+      await api("/jobs/" + data.job + "/ack", "{}").catch(() =>
+        msg("다음 연결 때 저장을 확인할게요."),
+      );
+      refresh();
+    }
+  }
+  useEffect(() => {
+    if (!connected || page !== "busy" || !data.job) return;
+    let active = true,
+      timer: ReturnType<typeof setTimeout>;
+    const job = data.job;
+    async function poll() {
+      if (!active) return;
+      if (!sending.current) {
+        try {
+          const result = await api("/jobs/" + job);
+          if (!active) return;
+          if (result instanceof Uint8Array) {
+            const name = job + ".png";
+            const file = picture(name);
+            file.write(result);
+            if (file.size !== result.length) throw Error("file");
+            await finish(name);
+          } else if (result.state === "failed" || result.state === "ack") {
+            await commit({ ...data, job: undefined }, "camera");
+            refresh();
+            if (result.state === "failed")
+              msg("변환하지 못해 필름을 돌려드렸어요.");
+            return;
+          }
+        } catch (e) {
+          if (!active) return;
+          if ((e as Error).message === "404") {
+            await commit({ ...data, job: undefined }, "camera");
+            refresh();
+            msg("접수된 작업이 없어요. 잔액과 연결을 확인해 주세요.");
+            return;
+          }
+          msg("연결과 저장 공간을 확인해 주세요. 자동으로 다시 확인할게요.");
+        }
+      }
+      if (active) timer = setTimeout(poll, 3000);
+    }
+    poll();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [page, data.job]);
   async function commit(d: Data, p: Page) {
     if (lock.current) return;
     lock.current = true;
@@ -158,6 +346,7 @@ export default function App() {
       await Storage.setItem(key, JSON.stringify(d));
       set(d);
       go(p);
+      return true;
     } catch {
       msg("저장 공간을 확인하고 다시 시도해 주세요.");
     } finally {
@@ -178,10 +367,11 @@ export default function App() {
       ),
     );
     anim.start();
+    if (connected) return () => anim.stop();
     const timer = setTimeout(
       () => {
         write("");
-        commit({ ...data, pending: 0, film: 0 }, "result");
+        finish();
       },
       Math.max(0, data.pending - Date.now()),
     );
@@ -228,14 +418,16 @@ export default function App() {
     }
   }
   function back() {
+    if (page === "film") carry.current = "";
     if (page === "delete") go("detail");
     else if (page === "camera" || page === "detail" || page === "settings")
       go("diary");
     else go("camera");
   }
+  const filename = data.entries.find((e) => e.id === id)?.file;
   async function send(share: boolean) {
     try {
-      msg(await output(share));
+      msg(await output(share, filename ? picture(filename).uri : undefined));
     } catch (e: any) {
       if (e.name !== "AbortError")
         msg("그림을 내보내지 못했어요. 다시 시도해 주세요.");
@@ -255,9 +447,10 @@ export default function App() {
           commit(
             {
               ...data,
-              entries: detail
-                ? data.entries.map((e) => (e.id === id ? { id, memo } : e))
-                : [{ id: Date.now(), memo }, ...data.entries],
+              draft: undefined,
+              entries: data.entries.map((e) =>
+                e.id === id ? { ...e, memo } : e,
+              ),
             },
             "diary",
           )
@@ -285,12 +478,18 @@ export default function App() {
             paddingTop: 4,
           }}
         >
-          테스트 모드 · {data.film ? "첫 1장 무료" : "실제 과금 없음"}
+          {connected
+            ? mode === "play-test"
+              ? "Play 테스트"
+              : uid
+                ? "그림일기"
+                : "이메일 인증 후 첫 1장 무료"
+            : "테스트 모드 · " + (data.film ? "첫 1장 무료" : "실제 과금 없음")}
         </Text>
         <View style={[row, { paddingHorizontal: 10, height: small ? 52 : 68 }]}>
           {page !== "busy" ? (
             <Button
-              icon="back"
+              icon={cam ? "book" : "back"}
               label={cam ? "나의 그림일기" : "뒤로"}
               only
               go={back}
@@ -339,7 +538,15 @@ export default function App() {
           <>
             <Pressable
               accessibilityRole="button"
-              onPress={() => go("film")}
+              onPress={() => {
+                if (data.job || account?.job) {
+                  set({ ...data, job: data.job || account?.job?.id });
+                  go("busy");
+                } else {
+                  go("film");
+                  refresh();
+                }
+              }}
               style={[
                 row,
                 {
@@ -354,7 +561,9 @@ export default function App() {
               ]}
             >
               <Icon name="film" />
-              <Text style={bold}>필름 {data.film}장</Text>
+              <Text style={bold}>
+                필름 {connected && !account ? "확인" : balance + "장"}
+              </Text>
             </Pressable>
             <View
               style={[
@@ -378,20 +587,22 @@ export default function App() {
                   <Icon name="camera" size={48} />
                   <View style={{ height: 14 }} />
                   <Button label="카메라 켜기" go={enable} />
-                  {blocked && Platform.OS === "ios" && (
+                  {blocked && Platform.OS !== "web" && (
                     <Button
                       label="설정 열기"
                       go={() => Linking.openSettings()}
                     />
                   )}
-                  <Pressable
-                    onPress={() => preview("demo")}
-                    style={[center, { minHeight: 48 }]}
-                  >
-                    <Text style={{ fontFamily: "pen", fontSize: 22 }}>
-                      샘플로 체험하기
-                    </Text>
-                  </Pressable>
+                  {!connected && (
+                    <Pressable
+                      onPress={() => preview("demo")}
+                      style={[center, { minHeight: 48 }]}
+                    >
+                      <Text style={{ fontFamily: "pen", fontSize: 22 }}>
+                        샘플로 체험하기
+                      </Text>
+                    </Pressable>
+                  )}
                 </>
               )}
               {[0, 1, 2, 3].map((i) => (
@@ -489,17 +700,23 @@ export default function App() {
               }}
             />
             <Text style={note}>
-              사진은 전송하지 않아요. 테스트에서는 미리 그린 샘플이 표시돼요.
-              남은 필름 {data.film}장
+              {connected
+                ? consent
+                  ? "변환을 위해 선택한 사진을 서버와 OpenAI에 전송합니다. 서버 원본은 처리 후 자동 삭제하며 결과는 기기 저장 확인까지 보관합니다. OpenAI 보관 정책이 적용됩니다. 전송에 동의하시나요?"
+                  : "사진과 필름 수를 확인해 주세요."
+                : "사진은 전송하지 않아요. 테스트에서는 미리 그린 샘플이 표시돼요."}
+              남은 필름 {connected && !account ? "확인" : balance + "장"}
             </Text>
             <Button
               fill
-              label="그림으로 바꾸기 · 필름 1장"
-              go={() =>
-                data.film
-                  ? commit({ ...data, pending: Date.now() + 2000 }, "busy")
-                  : go("film")
+              label={
+                connected && !account
+                  ? "계정 및 잔액 확인"
+                  : consent
+                    ? "동의하고 필름 1장 사용"
+                    : "그림으로 바꾸기 · 필름 1장"
               }
+              go={begin}
             />
             <Button label="취소 · 다시 찍기" go={back} />
           </View>
@@ -520,7 +737,10 @@ export default function App() {
               <Icon name="pen" size={52} />
             </Animated.View>
             <Text style={bold}>끄적끄적 그리고 있어요</Text>
-            {!!message && (
+            {connected && !!message && (
+              <Button label="촬영 화면으로" go={() => go("camera")} />
+            )}
+            {!connected && !!message && (
               <Button
                 label="취소"
                 go={() => commit({ ...data, pending: 0 }, "camera")}
@@ -534,8 +754,12 @@ export default function App() {
           >
             <Title>{detail ? "나의 그림일기" : "그림 완성"}</Title>
             <Image
-              source={art}
-              accessibilityLabel="장미 옆에서 어깨를 맞댄 두 사람의 샘플 그림"
+              source={filename ? { uri: picture(filename).uri } : art}
+              accessibilityLabel={
+                filename
+                  ? "완성된 그림"
+                  : "장미 옆에서 어깨를 맞댄 두 사람의 샘플 그림"
+              }
               resizeMode="contain"
               style={{
                 width: "100%",
@@ -635,7 +859,7 @@ export default function App() {
                     ]}
                   >
                     <Image
-                      source={art}
+                      source={e.file ? { uri: picture(e.file).uri } : art}
                       style={{
                         width: "52%",
                         height: Math.min(width * 0.42, 175),
@@ -684,37 +908,64 @@ export default function App() {
                 <Title>삭제할까요?</Title>
                 <Button
                   label="삭제"
-                  go={() =>
-                    commit(
+                  go={async () => {
+                    const ok = await commit(
                       {
                         ...data,
+                        draft: data.draft === id ? undefined : data.draft,
                         entries: data.entries.filter((e) => e.id !== id),
                       },
                       "diary",
-                    )
-                  }
+                    );
+                    if (ok && filename && picture(filename).exists)
+                      picture(filename).delete();
+                  }}
                 />
                 <Button label="취소" go={back} />
               </>
             ) : (
               <>
                 <Title>
-                  {page === "settings" ? "설정" : "필름 " + data.film + "장"}
+                  {page === "settings" ? "설정" : "필름 " + balance + "장"}
                 </Title>
                 <Text style={note}>
-                  테스트 모드에서는 AI 변환과 결제를 이용하지 않아요. 메모와
+                  {connected
+                    ? "메모와 그림은 이 기기에만 저장돼요. 삭제·재설치 시 사라져요. 필름은 인증한 계정에 남아요."
+                    : `테스트 모드에서는 AI 변환과 결제를 이용하지 않아요. 메모와
                   샘플 기록은 이 기기에만 저장되며 앱이나 사이트 데이터를 지우면
-                  사라져요.
+                  사라져요.`}
                 </Text>
-                <Button
-                  label="테스트 필름 1장으로 초기화"
-                  fill
-                  go={() => commit({ ...data, film: 1 }, "camera")}
-                />
+                {connected ? (
+                  !uid ? (
+                    <Login />
+                  ) : (
+                    <>
+                      {page === "film" &&
+                        (account ? (
+                          shop
+                        ) : (
+                          <Button label="잔액 다시 확인" go={refresh} />
+                        ))}
+                      <Button
+                        label="로그아웃"
+                        go={() => auth?.signOut({ scope: "local" })}
+                      />
+                    </>
+                  )
+                ) : (
+                  <Button
+                    label="테스트 필름 1장으로 초기화"
+                    fill
+                    go={() => commit({ ...data, film: 1 }, "camera")}
+                  />
+                )}
                 <Button
                   label="나의 그림일기"
                   icon="book"
-                  go={() => go("diary")}
+                  go={() => {
+                    carry.current = "";
+                    go("diary");
+                  }}
                 />
               </>
             )}

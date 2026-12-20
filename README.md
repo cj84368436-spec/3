@@ -1,24 +1,31 @@
-# 끄적 · 로컬 테스트 데모
+# 끄적 · Android 우선 2차 개발
 
-Node.js 22 이상과 Python 3가 설치된 컴퓨터에서 저장소를 복제한 후 프로젝트 폴더에서 다음 명령을 실행한다. 웹 빌드가 포함된 데모 ZIP을 사용한다면 마지막 명령만 실행해도 된다.
+기준은 cj84368436-spec/3의 90711f8이다. Expo SDK 54, React Native, TypeScript와 Expo Router를 유지한다. Android에서 먼저 검증하고 iOS 출시는 보류한다. 설치 파일과 실서비스 연결은 아직 준비되지 않았다.
+
+## 빠른 실행
+
+Node 24와 Python 3 환경에서 프로젝트 루트 기준으로 실행한다.
 
     npm ci
+    npm run check
     npm run build
-
     python3 -m http.server 3172 --bind 127.0.0.1 --directory dist
 
-Chrome에서 http://127.0.0.1:3172 를 열고 샘플로 체험하기 → 그림으로 바꾸기 → 한 줄 메모 → 그림일기 순서로 진행한다. 카메라 켜기나 앨범을 선택하면 로컬 원본 확인도 가능하다. 왼쪽 화살표로 일기를 열 수 있다. 필름 표시를 눌러 테스트 잔액을 1장으로 되돌릴 수 있다. 공유가 지원되지 않는 경우 PNG로 저장한다.
+브라우저에서 http://127.0.0.1:3172 로 접속한다. 샘플로 체험하기 → 그림으로 바꾸기 → 한 줄 메모 → 그림일기를 누른다. 카메라 왼쪽 책 아이콘은 일기 목록을 연다. 메모를 쓰기 전에도 완성된 그림을 자동으로 보관한다. 필름 표시에서 데모 잔액을 초기화한다. 웹과 기본 네이티브 빌드는 서버 결제나 AI 호출이 없는 모의 모드다.
 
-개발 시 Node 22 이상에서 npm ci 후 npm run web 또는 npx expo start --port 8190 을 사용한다. npm run check 로 타입 검사, npm run build 로 웹 번들 생성, npx expo export -p ios 로 iOS용 JS 번들 생성을 실행한다. 검증 환경은 Node 24, Expo SDK 54, React Native와 Expo Router, TypeScript다. 이 빌드는 iPhone 설치 파일이 아니다.
+## 테스트
 
-## Phase 0
+웹 서버를 켜 둔 채 Python Playwright와 /usr/bin/chromium이 있는 환경에서 python3 tests/web.py 를 실행한다. docs에 캡처를 갱신한다. 서버 테스트는 별도 패키지이며 외부 계정 없이 임시 PostgreSQL을 실행한다. Linux 일반 사용자로 실행한다.
 
-docs/IMAGE_PROMPT.md의 v1.0 원문을 유지한다. v1.1 보완안은 별도 실험 대상이다. docs/quality.csv는 측정 전 평가표다. 유료 실험은 미승인 상태다. 1만원 상한은 제안이며 비용을 쓰기 전 승인과 당시 공식 요금 및 보관 정책 확인이 필요하다. 권한 확인된 비민감 사진 20장에 동일 프롬프트로 품질 A/B 두 후보를 적용한다. 40회 예상액이 상한을 넘으면 보류한다. 후보별 전체 요청 대비 합격률 85% 이상, 보이는 눈 누락과 심각한 왜곡 0건을 목표로 한다. 평균 및 p95 처리 시간, 실패·재시도·환율·저장·전송 포함 총비용을 성공 장수로 나눈 단가를 비교한다. 승인 전 API 실측값은 없다.
+    cd server
+    npm ci
+    npm test
 
-## Phase 1
+## 관련 파일
 
-- 확정 B안과 수정 결과 화면 기준으로 흰 배경, 하늘색 강조, 두 점 눈, 그림과 메모 및 버튼 순서를 비교했다. 원본 폰트명과 파일이 없어 Gaegu를 임시 적용했다. Google Fonts ofl/gaegu, SIL OFL 1.1, assets/OFL.txt 참조. 로고와 아이콘은 재구성했다. tests/art.js로 제작한 자체 테스트용 PNG 한 장만 사용한다. 검수 원본은 미포함이다.
-- 입력은 화면에서만 확인하며 외부 전송하지 않는다. 모의 작업은 2초 후 동일 샘플을 표시한다. 메모, 시간, 테스트 잔액과 진행 상태만 AsyncStorage에 저장한다. 테스트 모드 문구와 권한 요청 전 화면은 시안에 추가된 데모 안내다. 출시용 장부나 실제 AI 결과 저장소가 아니다.
-- UI Bowl에서 틈틈독서의 촬영 프레임과 냉장고털기의 촬영·앨범·취소 선택 화면을 참고했다. B안의 가이드와 앨범 진입을 유지했다. WWIT 및 Stitch는 사용하지 않았다.
-- tests/web.py는 서버 실행 상태에서 Python Playwright와 /usr/bin/chromium으로 실행한다. 390×844, 320×568에서 가상 카메라 촬영, 취소, 앨범 파일 선택, 진행 중 새로고침, 결과 PNG 일치, 일기 등록, 재실행, 0장 차단, 수정과 삭제를 확인했다. 추가로 권한 거부 후 샘플 진입과 메모 없는 등록을 확인했다. docs의 녹색 화면은 Chromium 가상 카메라 테스트 신호다.
-- 미검증 범위는 실기기 카메라·전후면·플래시, HEIC 및 회전, 저장 권한과 공유 시트, 키보드·큰 글씨·VoiceOver·안전 영역, 실기기 영속성과 오프라인 오류다. 서버, 실제 이미지 편집 및 사진 전송 동의, 거래 장부, StoreKit, 계정 및 공개 배포는 미구현이다.
+- [서비스 설정·비용·출시 체크리스트](docs/ANDROID.md)
+- [검증 기록](docs/VERIFICATION.md)
+- [확정 프롬프트와 별도 보완 제안](docs/IMAGE_PROMPT.md), [측정 전 평가표](docs/quality.csv)
+- [Supabase SQL](server/migrations/001.sql), [서버](server/api.mjs), [정산 로직](server/domain.mjs)
+
+원본 레퍼런스를 앱이나 빌드에 포함하지 않는다. tests/art.js가 그리는 자체 데모 그림은 품질 판정에서 제외한다. B안과 수정 결과 화면의 두 점 눈, 손글씨, 하늘색, 버튼 순서를 유지한다. Google Fonts Gaegu는 임시 글꼴이며 assets/OFL.txt에 SIL OFL 1.1 원문을 보존했다.

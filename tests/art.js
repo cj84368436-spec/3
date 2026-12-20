@@ -30,6 +30,17 @@
     c.stroke();
   }
   function shape(p, col, w = 2.5) {
+    if (col === navy || col === "#fff3ce" || (col === ink && p.length < 50)) {
+      for (let pass = 0; pass < 2; pass++) {
+        const curve = [];
+        for (let i = 0; i < p.length; i += 2) {
+          for (let t of [0.22, 0.78])
+            for (let k of [0, 1])
+              curve.push((1 - t) * p[i + k] + t * p[(i + k + 2) % p.length]);
+        }
+        p = curve;
+      }
+    }
     p = p.concat(p.slice(0, 2));
     line(p);
     c.fillStyle = "white";
@@ -41,7 +52,7 @@
         y = p.filter((_, i) => i % 2),
         lo = Math.min(...y),
         hi = Math.max(...y);
-      for (let i = Math.min(...x) - 5; i < Math.max(...x) + 50; i += 2.4)
+      for (let i = Math.min(...x) - 5; i < Math.max(...x) + 50; i += 2.7)
         for (let j = lo - 7; j < hi; j += 30)
           line(
             [
@@ -53,7 +64,7 @@
               j + r() * 10,
             ],
             col,
-            1.5 + r(),
+            1.35 + r(),
           );
       c.restore();
     }
@@ -61,7 +72,7 @@
   }
   function oval(x, y, a, b, col, w) {
     let p = [];
-    for (let t = 0; t < 6.28; t += 0.24)
+    for (let t = 0; t < 6.28; t += 0.12)
       p.push(x + a * Math.cos(t) + r(), y + b * Math.sin(t) + r());
     shape(p, col, w);
   }
@@ -84,6 +95,16 @@
       ],
       ink,
     );
+    for (let i = -46; i <= 45; i += 3) {
+      let root = -49 + Math.abs(i) * 0.38 + r() * 8;
+      let tip = -28 + Math.abs(i) * 0.5 + r() * 15;
+      let d = i < 0 ? -1 : 1;
+      line(
+        [i * 0.74, root, i, tip - 9, i + d * 4, tip, i + d, tip - 13],
+        ink,
+        1.45,
+      );
+    }
     for (let s of [-1, 1]) {
       c.beginPath();
       c.arc(s * 18, 6, 2.7, 0, 7);

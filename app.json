@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "끄적",
+    "slug": "kkeujeok",
+    "scheme": "kkeujeok",
+    "platforms": [
+      "ios",
+      "web"
+    ],
+    "orientation": "portrait",
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      "expo-asset"
+    ],
+    "ios": {
+      "infoPlist": {
+        "NSCameraUsageDescription": "그림일기에 남길 사진을 촬영합니다.",
+        "NSPhotoLibraryUsageDescription": "그림일기에 남길 사진을 선택합니다.",
+        "NSPhotoLibraryAddUsageDescription": "완성한 그림을 사진 앱에 저장합니다."
+      }
+    }
+  }
+}

@@ -10,13 +10,13 @@ Render/상시 Node 호스팅은 사용하지 않는다. 기존 001.sql의 비공
 - OpenAI 요청 제한 95초(무료 Edge 150초 제한 대비 여유). 요청 실패/타임아웃 또는 이미지 검증/저장 실패 시 원장에 release를 한 번만 기록. Edge가 강제 종료되어 catch가 실행되지 않아도 Cron 복구. 동일 작업 ID에 대해 공급자 유료 요청을 다시 보내지 않으므로 타임아웃된 과금은 사업자 비용으로 남을 수 있다. 공급자가 처리 완료했어도 앱에 전달하지 못하면 보수적으로 실패/복구한다.
 
 ## 배포/설정
-테스트 프로젝트 kkeujeok-test (서울, eifblvimushksrvfhhdi)에 001~004 적용. 새 테스트/운영 프로젝트는 SQL을 순서대로 한 번씩 적용한다. 003의 Cron은 004 권한 차단 완료 후, 함수 배포 뒤에만 활성 URL을 구성한다. 프로젝트별 Edge endpoint는 아래 SQL에서 바꾼다.
+테스트 프로젝트 kkeujeok-test (서울, eifblvimushksrvfhhdi)에 001~005 적용. 새 테스트/운영 프로젝트는 SQL을 순서대로 한 번씩 적용한다. 003의 Cron은 005 일회용 인증 적용 후, 함수 배포 뒤에만 활성 URL을 구성한다. 프로젝트별 Edge endpoint는 아래 SQL에서 바꾼다.
 
     update film.edge_config
       set maintenance_url = 'https://PROJECT_REF.supabase.co/functions/v1/kkeujeok-api/maintenance'
       where singleton = true;
 
-Supabase Secrets 기본 제공 SUPABASE_URL, SUPABASE_DB_URL 및 서버 전용 키를 사용한다. 무료 필름 해시용 pepper와 Cron 전용 키는 DB 비공개 설정에 임의 생성하고 외부 노출 금지. pepper를 교체하거나 다른 프로젝트로 이전 시 무료 수령 중복에 주의한다. Edge Function의 gateway JWT 검사를 끈 이유는 신규 서명 키 및 별도의 Cron 인증을 지원하기 위해서다. 모든 사용자 요청은 함수에서 Supabase Auth로 검증하며 내부 작업만 DB 생성 비밀 헤더를 확인한다.
+Supabase Secrets 기본 제공 SUPABASE_URL, SUPABASE_DB_URL 및 서버 전용 키를 사용한다. 무료 필름 해시용 pepper는 DB 비공개 설정에서만 관리한다. 호스팅 환경에서 pg_net 테이블 권한이 PUBLIC에 남을 수 있으므로 004만으로 헤더가 비공개라고 가정하지 않는다. 005는 매번 새 90초짜리 인증값을 발급하며 함수는 정리 전에 원자적으로 한 번만 소비한다. 큐에는 개인 정보나 재사용 가능한 키를 넣지 않는다. pepper를 교체하거나 다른 프로젝트로 이전 시 무료 수령 중복에 주의한다. Edge Function의 gateway JWT 검사를 끈 이유는 신규 서명 키 및 별도의 Cron 인증을 지원하기 위해서다. 모든 사용자 요청은 함수에서 Supabase Auth로 검증하며 내부 작업만 DB 생성 비밀 헤더를 확인한다.
 
 앱 공개 환경값(비밀 아님):
 - EXPO_PUBLIC_SUPABASE_URL=https://eifblvimushksrvfhhdi.supabase.co

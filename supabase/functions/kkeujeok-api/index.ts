@@ -19,7 +19,7 @@ const play = playProvider(env);
 const handler = createHandler({
   db, bucket: supabase.storage.from("kkeujeok-private"),
   auth: async (jwt: string) => (await supabase.auth.getUser(jwt)).data.user,
-  config: async () => (await db`select claim_pepper,cron_secret from film.edge_config where singleton=true`)[0],
+  config: async () => (await db`select claim_pepper from film.edge_config where singleton=true`)[0],
   quota,generate,play,
   defer: (promise: Promise<unknown>) => EdgeRuntime.waitUntil(promise),
 });

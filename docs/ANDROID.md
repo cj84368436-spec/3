@@ -14,7 +14,7 @@ Expo Go에서는 Play Billing을 검증할 수 없다. 개발용 APK는 eas.json
 ## 2. 전용 Supabase 프로젝트
 
 1. 테스트용과 실제 운영용을 분리한다. 기존 다른 앱 프로젝트에 SQL을 적용하지 않는다. [Supabase](https://supabase.com/dashboard)에서 전용 프로젝트와 리전을 정한다. 생성 시 비용을 확인한다.
-2. SQL Editor에서 server/migrations/001~004 마이그레이션을 새 DB에 순서대로 한 번 적용한다. film 스키마를 Data API에 노출하지 않는다. 일반 사용자와 익명 역할은 RLS 및 스키마 권한으로 차단한다. 서버 DB 연결은 마이그레이션 소유자 또는 필요한 권한을 갖춘 전용 서버 역할만 사용한다. 실제 운영 전 최소 권한으로 분리한다.
+2. SQL Editor에서 server/migrations/001~005 마이그레이션을 새 DB에 순서대로 한 번 적용한다. film 스키마를 Data API에 노출하지 않는다. 일반 사용자와 익명 역할은 RLS 및 스키마 권한으로 차단한다. 서버 DB 연결은 마이그레이션 소유자 또는 필요한 권한을 갖춘 전용 서버 역할만 사용한다. 실제 운영 전 최소 권한으로 분리한다.
 3. Storage에서 kkeujeok-private이 비공개이고 기존 광범위한 storage.objects 정책이 없는지 확인한다. 두 계정 및 익명 세션으로 직접 목록 조회·다운로드·덮어쓰기가 거절되는지 확인한다.
 4. Auth의 이메일 확인을 켜고 익명 가입을 끈다. 가입과 Magic Link 메일 템플릿에 인증번호 {{ .Token }}을 넣는다. SMTP와 발송 제한, 가입 남용 방지 방법을 검토한다. 실사용 전 인증번호 재발송과 만료, 다른 이메일 로그인, 재설치를 확인한다.
 5. 앱에는 EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_KEY (sb_publishable_로 시작)만 공개 연결값으로 지정한다. EXPO_PUBLIC_MODE=play-test는 테스트 계정용이다. 환경 변경 시 네이티브 앱을 다시 빌드한다. 일반 웹 데모는 계속 모의 모드다.

@@ -164,9 +164,9 @@ function Diary({
     [photo, pic] = useState(""),
     [memo, write] = useState(""),
     [id, select] = useState(0);
-  const [sheetStyle, chooseSheet] = useState<SheetStyle>("lined");
+  const [sheetStyle, chooseSheet] = useState<SheetStyle>("plain");
   const [weather, chooseWeather] = useState<Weather>("");
-  const [sheetReady, markSheetReady] = useState(false);
+  const [readySheet, markSheetReady] = useState("");
   const sheetRef = useRef<View>(null);
   const exporting = useRef(false);
   const [live, start] = useState(false),
@@ -184,6 +184,7 @@ function Diary({
     msg("");
     setPage(p);
     if (p !== "camera") start(false);
+    if (p !== "result" && p !== "detail") markSheetReady("");
     if (p !== "check") {
       pic("");
       agree(false);
@@ -212,7 +213,7 @@ function Diary({
         select(d.draft);
         const entry = d.entries.find(e=>e.id===d.draft);
         write(entry?.memo || "");
-        chooseSheet(entry?.style || "lined");
+        chooseSheet(entry?.style || "plain");
         chooseWeather(entry?.weather || "");
         go("result");
       } else if (uid && carry.current) preview(carry.current);
@@ -289,7 +290,7 @@ function Diary({
     const e: Entry = old || { id: now, memo: "", file };
     select(e.id);
     write(e.memo);
-    chooseSheet(e.style || "lined");
+    chooseSheet(e.style || "plain");
     chooseWeather(e.weather || "");
     const saved = await commit(
       {
@@ -440,7 +441,7 @@ function Diary({
   const filename = data.entries.find((e) => e.id === id)?.file;
   const localUri = filename ? picture(filename).uri : undefined;
   const sheet = {date:id || Date.now(), memo, style:sheetStyle, weather, uri:localUri};
-  useEffect(()=>{markSheetReady(false);},[id, sheetStyle, page]);
+  const sheetKey = [page, id, sheetStyle, localUri].join(":");
   async function send(share: boolean) {
     if (exporting.current) return;
     exporting.current = true;
@@ -452,8 +453,17 @@ function Diary({
         rendered = await renderWebSheet(sheet);
         msg(await output(share, rendered));
       } else {
-        if (!sheetReady || !sheetRef.current) return msg("그림을 불러오는 중이에요. 잠시 후 다시 시도해 주세요.");
-        rendered = await captureRef(sheetRef, {format:"png", quality:1, result:"tmpfile", width:1080});
+        if (readySheet !== sheetKey || !sheetRef.current) return msg("그림을 불러오는 중이에요. 잠시 후 다시 시도해 주세요.");
+        // Android ViewShot scales only when both pixel dimensions are supplied.
+        const view = sheetRef.current;
+        const height = await new Promise<number>((resolve, reject) => {
+          view.measure((_x, _y, width, height) => {
+            if (!width || !height) return reject(Error("layout"));
+            resolve(Math.round(1080 * height / width));
+          });
+        });
+        if (view !== sheetRef.current) return;
+        rendered = await captureRef(view, {format:"png", quality:1, result:"tmpfile", width:1080, height});
         msg(await output(share, rendered));
       }
     } catch (e: any) {
@@ -810,8 +820,8 @@ function Diary({
                 height: Math.min(width * 1.06, height * (small ? 0.45 : 0.49)),
               }}
             />
-            ) : <DiarySheet key={id+sheetStyle} ref={sheetRef} sheet={sheet} width={Math.min(width-32,420)}
-                  onReady={()=>markSheetReady(true)}/>}
+            ) : <DiarySheet key={sheetKey} ref={sheetRef} sheet={sheet} width={Math.min(width-32,420)}
+                  onReady={()=>markSheetReady(sheetKey)}/>}
             {sheetStyle !== "plain" && <View style={{flexDirection:"row",justifyContent:"center",gap:6,marginTop:8,flexWrap:"wrap"}}>
               {weathers.map(x=><Pressable key={x.id} accessibilityRole="button" accessibilityLabel={x.label}
                 accessibilityState={{selected:weather===x.id}} onPress={()=>chooseWeather(x.id)}
@@ -896,7 +906,7 @@ function Diary({
                     onPress={() => {
                       select(e.id);
                       write(e.memo);
-                      chooseSheet(e.style || "lined");
+                      chooseSheet(e.style || "plain");
                       chooseWeather(e.weather || "");
                       go("detail");
                     }}

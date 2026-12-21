@@ -15,7 +15,9 @@ with sync_playwright() as p:
         page.get_by_text("그림으로 바꾸기 · 필름 1장",exact=True).click()
         page.get_by_text("그림 완성",exact=True).wait_for(timeout=15000)
         page.get_by_label("한 줄 메모",exact=True).fill("오늘도 같이 산책해서 좋았다.")
+        page.get_by_text("줄노트",exact=True).click()
         page.get_by_role("button",name="맑음",exact=True).click()
+        page.context.set_offline(True)
         for style in ["줄노트","원고지"]:
             page.get_by_text(style,exact=True).click()
             with page.expect_download(timeout=10000) as download:
@@ -27,7 +29,10 @@ with sync_playwright() as p:
                     assert im.format=="PNG" and im.width==1080 and im.height>1200
                     assert len(im.getcolors(10_000_000))>10
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        page.context.set_offline(False)
         page.get_by_role("button",name="그림일기",exact=True).click()
+        page.reload()
+        page.get_by_role("button",name="나의 그림일기").click()
         page.get_by_text("오늘도 같이 산책해서 좋았다.",exact=True).click()
         assert page.get_by_label("한 줄 메모",exact=True).input_value()=="오늘도 같이 산책해서 좋았다."
         assert page.get_by_text("☀ 맑음",exact=True).is_visible(), page.get_by_role("button",name="맑음",exact=True).evaluate("e=>e.outerHTML")

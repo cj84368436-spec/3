@@ -19,7 +19,11 @@ export const mode = process.env.EXPO_PUBLIC_MODE;
 export const connected =
   Platform.OS !== "web" && (mode === "production" || mode === "play-test");
 const project = process.env.EXPO_PUBLIC_SUPABASE_URL;
-const url = project ? project.replace(/\/$/, "") + "/functions/v1/kkeujeok-api" : undefined;
+const origin = project?.replace(/\/$/, "");
+const testOrigin = "https://eifblvimushksrvfhhdi.supabase.co";
+const matchesEnvironment = mode === "play-test" ? origin === testOrigin
+  : mode === "production" && origin !== testOrigin;
+const url = matchesEnvironment && origin ? origin + "/functions/v1/kkeujeok-api" : undefined;
 const key = process.env.EXPO_PUBLIC_SUPABASE_KEY;
 export const auth =
   connected &&

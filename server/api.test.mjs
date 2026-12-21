@@ -41,6 +41,7 @@ before(async () => {
   );
   await db.unsafe(readFileSync("migrations/001.sql", "utf8"));
   await db.unsafe(readFileSync("migrations/002_edge.sql", "utf8"));
+  await db.unsafe(readFileSync("migrations/005_single_use_maintenance.sql", "utf8"));
 });
 after(async () => {
   await db.end();
@@ -344,7 +345,7 @@ test("edge: bounded JPEG header and generated PNG size validation",async()=>{
 test("edge: reject unauthenticated, disabled AI and payment, cross-user read",async()=>{
   const a=u(),b=u(),id=uuid();
   await init(a);await reserve(db,a.id,id,quota);
-  const config=async()=>({claim_pepper:pepper,cron_secret:"server-only"});
+  const config=async()=>({claim_pepper:pepper});
   const handler=createHandler({db,bucket,config,quota,generate:null,play:null,defer:()=>{},
     auth:(token)=>token===a.id?a:token===b.id?b:null});
   const req=(path,token,method="GET",body)=>new Request("https://example.test/functions/v1/kkeujeok-api"+path,
@@ -363,3 +364,15 @@ test("edge: image provider never retries a rejected or timed-out request",async(
   await assert.rejects(generate(new Blob(["image"],{type:"image/jpeg"})));
   assert.equal(calls,1);
 });
+test("edge: maintenance rejects stale tickets and atomically consumes one ticket",async()=>{
+  const handler=createHandler({db,bucket})
+  const ticket=(uuid()+uuid()).replaceAll('-','')
+  const attempt=()=>handler(new Request("https://example.test/maintenance",{
+    method:"POST",headers:{"x-kkeujeok-maintenance":ticket}}))
+  await db`update film.edge_config set cron_secret=${ticket}, cron_expires=now()-interval '1 second'`
+  assert.equal((await attempt()).status,401)
+  await db`update film.edge_config set cron_expires=now()+interval '90 seconds'`
+  const results=await Promise.all([attempt(),attempt()])
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,401])
+  assert.equal((await attempt()).status,401)
+})

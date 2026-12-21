@@ -134,10 +134,13 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer})
       if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
       // Hosted gateway preserves /kkeujeok-api; local tests may use bare paths.
       const path=new URL(req.url).pathname.replace(/^\/(?:functions\/v1\/)?kkeujeok-api(?=\/|$)/,"") || "/";
-      const conf=await config();
       if(path==="/maintenance"&&req.method==="POST"){
         const secret=req.headers.get("x-kkeujeok-maintenance");
-        check(secret && secret===conf.cron_secret,401);
+        check(secret && /^[a-f0-9]{64}$/.test(secret),401);
+        const tickets=await db`update film.edge_config set cron_secret='', cron_expires=null
+          where singleton and cron_secret=${secret} and cron_expires>clock_timestamp()
+          returning singleton`;
+        check(tickets.length===1,401);
         await clean(db,bucket);
         if(play) {
           // Separate bounded attempts allow later retry without duplicate credit.
@@ -153,6 +156,7 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer})
       check(jwt,401);
       const user=await auth(jwt);
       check(user,401);
+      const conf=await config();
       const uid=user.id;
       const a=await account(db,user,conf.claim_pepper);
       if(path==="/me"&&req.method==="GET"){

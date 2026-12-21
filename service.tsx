@@ -18,8 +18,8 @@ import type { Purchase } from "expo-iap";
 export const mode = process.env.EXPO_PUBLIC_MODE;
 export const connected =
   Platform.OS !== "web" && (mode === "production" || mode === "play-test");
-const url = process.env.EXPO_PUBLIC_API_URL;
 const project = process.env.EXPO_PUBLIC_SUPABASE_URL;
+const url = project ? project.replace(/\/$/, "") + "/functions/v1/kkeujeok-api" : undefined;
 const key = process.env.EXPO_PUBLIC_SUPABASE_KEY;
 export const auth =
   connected &&
@@ -55,6 +55,7 @@ export async function api(path: string, body?: Uint8Array | string) {
       method: body === undefined ? "GET" : "POST",
       headers: {
         Authorization: "Bearer " + session.access_token,
+        apikey: key!,
         "Content-Type":
           typeof body === "string" ? "application/json" : "image/jpeg",
         "X-Consent": "v1",
@@ -75,15 +76,22 @@ export function picture(name: string) {
   return new File(Paths.document, name);
 }
 export async function submit(uri: string, id: string) {
-  const jpeg = await manipulateAsync(uri, [], {
-    format: SaveFormat.JPEG,
-    compress: 0.88,
-  });
-  const f = new File(jpeg.uri);
+  // Re-encode on device; cap the long side before sending to the Edge worker.
+  const first = await manipulateAsync(uri, [], { format: SaveFormat.JPEG, compress: 0.88 });
+  let jpeg = first;
   try {
+    if (Math.max(first.width, first.height) > 1536) {
+      jpeg = await manipulateAsync(first.uri, [{ resize: first.width >= first.height ? { width: 1536 } : { height: 1536 } }],
+        { format: SaveFormat.JPEG, compress: 0.88 });
+    }
+    const f = new File(jpeg.uri);
+    if ((f.size ?? 0) > 8 * 1024 * 1024) throw Error("사진 크기 초과");
     await api("/jobs/" + id, await f.bytes());
   } finally {
-    if (f.exists && uri !== jpeg.uri) f.delete();
+    for (const temp of new Set([first.uri, jpeg.uri])) {
+      const f = new File(temp);
+      if (temp !== uri && f.exists) f.delete();
+    }
   }
 }
 export const newId = () => randomUUID();

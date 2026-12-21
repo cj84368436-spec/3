@@ -1,6 +1,6 @@
-# 끄적 · Android 우선 2차 개발
+# 끄적 · Android 우선 / Supabase 단독 백엔드
 
-기준은 cj84368436-spec/3의 90711f8이다. Expo SDK 54, React Native, TypeScript와 Expo Router를 유지한다. Android에서 먼저 검증하고 iOS 출시는 보류한다. 설치 파일과 실서비스 연결은 아직 준비되지 않았다.
+기준은 cj84368436-spec/3의 90711f8이다. Expo SDK 54, React Native, TypeScript와 Expo Router를 유지한다. Android에서 먼저 검증하고 iOS 출시는 보류한다. Supabase 테스트 DB/Edge Function/Cron이 구축되었다. Android 설치 파일 및 실제 유료 AI/결제 검증은 아직 준비되지 않았다.
 
 ## 빠른 실행
 
@@ -23,9 +23,10 @@ Node 24와 Python 3 환경에서 프로젝트 루트 기준으로 실행한다.
 
 ## 관련 파일
 
+- [Supabase 단독 백엔드·설정·검증](docs/SUPABASE_EDGE.md)
 - [서비스 설정·비용·출시 체크리스트](docs/ANDROID.md)
 - [검증 기록](docs/VERIFICATION.md)
 - [확정 프롬프트와 별도 보완 제안](docs/IMAGE_PROMPT.md), [측정 전 평가표](docs/quality.csv)
-- [Supabase SQL](server/migrations/001.sql), [서버](server/api.mjs), [정산 로직](server/domain.mjs)
+- [Supabase SQL](server/migrations/001.sql), [Edge Function](supabase/functions/kkeujeok-api/index.ts), [정산 로직](supabase/functions/kkeujeok-api/domain.mjs), [기존 Node 회귀 테스트 서버](server/api.mjs)
 
 원본 레퍼런스를 앱이나 빌드에 포함하지 않는다. tests/art.js가 그리는 자체 데모 그림은 품질 판정에서 제외한다. B안과 수정 결과 화면의 두 점 눈, 손글씨, 하늘색, 버튼 순서를 유지한다. Google Fonts Gaegu는 임시 글꼴이며 assets/OFL.txt에 SIL OFL 1.1 원문을 보존했다.

@@ -14,30 +14,16 @@ Expo Go에서는 Play Billing을 검증할 수 없다. 개발용 APK는 eas.json
 ## 2. 전용 Supabase 프로젝트
 
 1. 테스트용과 실제 운영용을 분리한다. 기존 다른 앱 프로젝트에 SQL을 적용하지 않는다. [Supabase](https://supabase.com/dashboard)에서 전용 프로젝트와 리전을 정한다. 생성 시 비용을 확인한다.
-2. SQL Editor에서 server/migrations/001.sql을 새 DB에 한 번 적용한다. film 스키마를 Data API에 노출하지 않는다. 일반 사용자와 익명 역할은 RLS 및 스키마 권한으로 차단한다. 서버 DB 연결은 마이그레이션 소유자 또는 필요한 권한을 갖춘 전용 서버 역할만 사용한다. 실제 운영 전 최소 권한으로 분리한다.
+2. SQL Editor에서 server/migrations/001~005 마이그레이션을 새 DB에 순서대로 한 번 적용한다. film 스키마를 Data API에 노출하지 않는다. 일반 사용자와 익명 역할은 RLS 및 스키마 권한으로 차단한다. 서버 DB 연결은 마이그레이션 소유자 또는 필요한 권한을 갖춘 전용 서버 역할만 사용한다. 실제 운영 전 최소 권한으로 분리한다.
 3. Storage에서 kkeujeok-private이 비공개이고 기존 광범위한 storage.objects 정책이 없는지 확인한다. 두 계정 및 익명 세션으로 직접 목록 조회·다운로드·덮어쓰기가 거절되는지 확인한다.
 4. Auth의 이메일 확인을 켜고 익명 가입을 끈다. 가입과 Magic Link 메일 템플릿에 인증번호 {{ .Token }}을 넣는다. SMTP와 발송 제한, 가입 남용 방지 방법을 검토한다. 실사용 전 인증번호 재발송과 만료, 다른 이메일 로그인, 재설치를 확인한다.
-5. 앱에는 EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_KEY (sb_publishable_로 시작), EXPO_PUBLIC_API_URL (끝 슬래시 없는 HTTPS 주소)만 공개 연결값으로 지정한다. EXPO_PUBLIC_MODE=play-test는 테스트 계정용이다. 환경 변경 시 네이티브 앱을 다시 빌드한다. 일반 웹 데모는 계속 모의 모드다.
+5. 앱에는 EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_KEY (sb_publishable_로 시작)만 공개 연결값으로 지정한다. EXPO_PUBLIC_MODE=play-test는 테스트 계정용이다. 환경 변경 시 네이티브 앱을 다시 빌드한다. 일반 웹 데모는 계속 모의 모드다.
 
-## 3. API와 작업 처리기
+## 3. API와 작업 처리기 (Supabase 단독)
 
-비밀값은 서버의 비밀 관리 기능으로 주입한다. 채팅, 저장소, 모바일 환경 변수에는 넣지 않는다. 전체 프로젝트에서 server와 docs/IMAGE_PROMPT.md를 함께 제공하고, server에서 npm ci --omit=dev 후 npm start를 실행한다. Node 24 상시 실행 환경, TLS 프록시, 자동 재시작, 로그 마스킹과 경보가 필요하다. 서버가 멈춘 동안 정리와 환불 동기화도 중단된다. 요청 본문, 인증 헤더, 사진과 구매 토큰을 로그로 남기지 않는다.
+[Supabase Edge 구성·환경값·Cron·복구 검증](SUPABASE_EDGE.md)을 따른다. Render와 상시 Node 서버 호스팅은 사용하지 않는다. 기존 Node 서버는 로컬 회귀 테스트에만 남겨둔다. EXPO_PUBLIC_API_URL 대신 Supabase 프로젝트 URL에서 Edge Function 경로를 자동 구성한다. 앱에서 JPEG 재인코딩/1536px 축소, 그림일기 테두리·줄노트/원고지·날짜·수동 날씨·메모 합성, 내보내기를 담당한다.
 
-| 서버 변수 | 용도 |
-|---|---|
-| DATABASE_URL | 전용 Supabase PostgreSQL 연결 문자열. TLS 인증서 검증 필수. 필요한 경우 NODE_EXTRA_CA_CERTS로 CA 파일 지정 |
-| SUPABASE_URL, SUPABASE_SECRET_KEY | 프로젝트 URL과 서버 비밀 키. Auth 사용자 검증 및 비공개 Storage 전용 |
-| CLAIM_PEPPER | 임의의 고정 비밀값 32자 이상. 변경하면 이전 무료 수령 기록을 연결하지 못할 수 있음 |
-| PORT | 기본 3100 |
-| OPENAI_API_KEY, IMAGE_MODEL, IMAGE_QUALITY | 유료 승인 후 서버에서만 지정. 모델의 편집·크기·품질·보관 옵션 지원부터 확인 |
-| MAX_WON_PER_CALL, DAY_WON, MONTH_WON, USER_DAILY | 양의 정수. 요청당 보수적인 비용 상한, 최근 24시간·31일 예산, 계정당 24시간 횟수 |
-| ENABLE_IMAGE_API | 기본 꺼짐. 별도 승인 후에만 approved 지정 |
-| PLAY_MODE | 기본 꺼짐. 테스트 서버에서만 play-test. 운영 전환은 별도 승인 |
-| GOOGLE_APPLICATION_CREDENTIALS | 서버의 Google 서비스 계정 파일 경로. 가능하면 워크로드 ID와 기본 인증 사용 |
-
-승인 전에는 실제 전송과 상품 판매를 켜지 않는다. 이미지 편집은 명시적 동의 후 JPEG 한 장을 전송한다. 서버는 최대 8 MiB, 3200만 화소를 검사하고 회전 보정, EXIF 제거와 긴 변 1536px 이하 정규화를 거친다. 프롬프트는 v1.0만 사용한다. 승인 전 원본·모델 품질·원가 실험은 진행하지 않았다.
-
-작업 ID와 필름 예약은 DB에서 처리한다. 동일 ID의 재요청은 재과금하지 않는다. 작업자는 대기 작업을 잠근 뒤 한 번만 호출한다. 성공 PNG 저장 뒤 정산하고 실패하면 반환한다. 원본은 작업 종료 후 30초 주기로 삭제를 시도한다. 전송·실행 중 10분 또는 대기 1시간을 초과하면 실패로 정리하고 미확정 API 요청을 재전송하지 않는다. 장기 장애 시 이 시간이 보장되지 않는다. 결과 파일은 기기 파일과 일기 기록 저장 확인 이후 삭제한다. 미수신 결과의 최장 보관 기한, 삭제 요청 절차와 공급자 보관 조건은 출시 전 확정해야 한다. 일기와 메모는 앱 삭제 시 사라질 수 있다. 구매 잔액은 계정에 유지된다.
+AI 키와 Google Play 서비스 계정 비밀값은 Supabase Secrets에만 등록한다. 실제 AI 요청 및 구매 검증 활성화는 별도 승인 필요. 무료 Edge Function 최대 실행 시간 150초에 대비해 OpenAI 요청은 95초로 중단한다. 작업 실패/타임아웃은 즉시 트랜잭션으로 복구하며, 강제 종료에도 1분 간격 DB Cron이 3분 이상 정체된 작업을 찾아 필름을 한 번만 복구한다. 원본과 저장 확인된 결과는 5분 간격 정리 작업에서 재시도한다. DB/Storage 장애 시 완료 시간이 보장되지 않는다. 미수신 결과 보관 기한 및 개인정보 고지, 앱 계정 삭제는 출시 전 확정한다.
 
 ## 4. Play Console과 결제
 
@@ -58,7 +44,7 @@ Google의 [대상 SDK 기준](https://developer.android.com/google/play/requirem
 |---|---|
 | Play 개발자 등록 | 신규 등록 시 통상 US$25 1회. 기존 계정 여부 확인 |
 | [Supabase](https://supabase.com/pricing) | Free 한도 내 $0, Pro 월 $25부터. 추가 프로젝트와 초과 사용 별도 |
-| 서버와 메일 | 소형 상시 서버 월 $5~20 가정. 메일과 트래픽, 백업 별도 |
+| 별도 서버 | 없음. Supabase Edge/DB/Storage 무료 한도 내 $0, 메일과 초과 사용 별도 |
 | [이미지 편집](https://developers.openai.com/api/docs/guides/image-generation) | 공식 계산 예시의 출력 824토큰은 $0.02472. 같은 출력 1,000회는 $24.72이며 사진·텍스트 입력, 실패, 환율, 세금은 추가 |
 
-예시 조건으로 Pro와 상시 서버, 위 출력 1,000회를 합치면 월 약 $54.72~69.72에 입력 비용 등이 추가된다. 모델·원화 단가는 미확정이다. 호출 제한은 설정한 요청당 상한을 기준으로 실패도 포함해 계산하며 공급자 실청구를 보장하지 않는다. [공식 가격표](https://developers.openai.com/api/docs/pricing)와 사용량을 대조하고 한도와 경보를 보수적으로 설정한다. 스토어 수수료와 부가세도 별도다. 승인 후 권한 확인된 사진 20장과 두 품질 후보를 비교해 합격률 85% 이상, 심각한 왜곡과 보이는 눈 누락 0건을 확인하기 전에는 판매가를 확정하지 않는다.
+Supabase 무료 한도 내 별도 서버비 없이 위 출력 1,000회 $24.72에 입력 비용 등이 추가된다. 모델·원화 단가는 미확정이다. 호출 제한은 설정한 요청당 상한을 기준으로 실패도 포함해 계산하며 공급자 실청구를 보장하지 않는다. [공식 가격표](https://developers.openai.com/api/docs/pricing)와 사용량을 대조하고 한도와 경보를 보수적으로 설정한다. 스토어 수수료와 부가세도 별도다. 승인 후 권한 확인된 사진 20장과 두 품질 후보를 비교해 합격률 85% 이상, 심각한 왜곡과 보이는 눈 누락 0건을 확인하기 전에는 판매가를 확정하지 않는다.

@@ -4,8 +4,9 @@ import * as Share from "expo-sharing";
 import { Platform } from "react-native";
 export const art = require("./assets/walk.png");
 export async function output(share: boolean, local?: string) {
-  const asset = await Asset.fromModule(art).downloadAsync();
-  const uri = local || asset.localUri || asset.uri;
+  const asset = local ? undefined : await Asset.fromModule(art).downloadAsync();
+  const uri = local || asset?.localUri || asset?.uri;
+  if (!uri) throw Error("이미지 없음");
   if (Platform.OS === "web") {
     if (share) {
       const file = new File([await (await fetch(uri)).blob()], "kkeujeok.png", {

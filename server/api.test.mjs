@@ -9,6 +9,8 @@ import sharp from "sharp";
 import request from "supertest";
 import { api, work, clean, reconcile } from "./api.mjs";
 import { account, reserve, settle, verify, refund } from "./domain.mjs";
+import { createHandler, runJob, validJpeg, validPng } from "../supabase/functions/kkeujeok-api/core.mjs";
+import { imageProvider } from "../supabase/functions/kkeujeok-api/providers.mjs";
 const dir = mkdtempSync(tmpdir() + "/kkeujeok-"),
   password = uuid(),
   port = 35000 + Math.floor(Math.random() * 10000);
@@ -19,6 +21,7 @@ const pg = new PG({
   password,
   persistent: false,
   autoRehydrateSymlinks: true,
+  postgresFlags: ["-c", "unix_socket_directories="],
   onLog: () => {},
   onError: () => {},
 });
@@ -37,6 +40,8 @@ before(async () => {
     "create role anon; create role authenticated; create schema storage;create table storage.buckets(id text,name text,public boolean,file_size_limit bigint,allowed_mime_types text[])",
   );
   await db.unsafe(readFileSync("migrations/001.sql", "utf8"));
+  await db.unsafe(readFileSync("migrations/002_edge.sql", "utf8"));
+  await db.unsafe(readFileSync("migrations/005_single_use_maintenance.sql", "utf8"));
 });
 after(async () => {
   await db.end();
@@ -290,3 +295,84 @@ test("storage failure after generation is compensated", async () => {
   }));
   assert.equal((await init(a)).balance, 1);
 });
+
+test("edge: DB watchdog restores a worker killed before catch exactly once", async () => {
+  const a=u(), id=uuid();
+  await init(a);
+  await reserve(db,a.id,id,quota);
+  await db`update film.jobs set state='running',changed=now()-interval '4 minutes' where id=${id}`;
+  assert.equal((await init(a)).balance,0);
+  await Promise.all(Array.from({length:5},()=>db`select film.recover_stale_jobs()`));
+  assert.equal((await init(a)).balance,1);
+  assert.equal((await db`select count(*)::int as n from film.ledger where event='release' and ref=${id}`)[0].n,1);
+  assert.equal(await settle(db,id,true),false);
+});
+test("edge: provider failure and timeout refund with no paid retry", async () => {
+  for(const error of [new Error("provider failed"),new DOMException("timeout","TimeoutError")]){
+    const a=u(),id=uuid();
+    await init(a); await reserve(db,a.id,id,quota);
+    await db`update film.jobs set state='queued' where id=${id}`;
+    data.set(a.id+"/"+id+".jpg",Buffer.from("input"));
+    let calls=0;
+    await runJob(db,bucket,{id,uid:a.id},async()=>{calls++;throw error;});
+    await runJob(db,bucket,{id,uid:a.id},async()=>{calls++;throw error;});
+    assert.equal((await init(a)).balance,1);
+    assert.equal(calls,1);
+    assert.equal((await db`select count(*)::int as n from film.ledger where event='release' and ref=${id}`)[0].n,1);
+    assert.equal(data.has(a.id+"/"+id+".jpg"),false);
+  }
+});
+test("edge: successful job is charged once, output kept until acknowledgement", async () => {
+  const a=u(), id=uuid();
+  await init(a); await reserve(db,a.id,id,quota);
+  await db`update film.jobs set state='queued' where id=${id}`;
+  data.set(a.id+"/"+id+".jpg",Buffer.from("input"));
+  const png=await sharp({create:{width:12,height:16,channels:3,background:"white"}}).png().toBuffer();
+  let calls=0;
+  await Promise.all([1,2,3].map(()=>runJob(db,bucket,{id,uid:a.id},async()=>{calls++;return {png,usage:null};})));
+  assert.equal(calls,1);
+  assert.equal((await init(a)).balance,0);
+  assert.equal((await db`select state from film.jobs where id=${id}`)[0].state,"done");
+  assert.equal(data.has(a.id+"/"+id+".png"),true);
+});
+test("edge: bounded JPEG header and generated PNG size validation",async()=>{
+  const jpeg=await sharp({create:{width:120,height:160,channels:3,background:"white"}}).jpeg().toBuffer();
+  const huge=await sharp({create:{width:1537,height:40,channels:3,background:"white"}}).jpeg().toBuffer();
+  assert.equal(validJpeg(jpeg),true); assert.equal(validJpeg(huge),false);
+  assert.equal(validJpeg(new Uint8Array([255,216,255,217])),false);
+  assert.equal(validPng(jpeg),false);
+});
+test("edge: reject unauthenticated, disabled AI and payment, cross-user read",async()=>{
+  const a=u(),b=u(),id=uuid();
+  await init(a);await reserve(db,a.id,id,quota);
+  const config=async()=>({claim_pepper:pepper});
+  const handler=createHandler({db,bucket,config,quota,generate:null,play:null,defer:()=>{},
+    auth:(token)=>token===a.id?a:token===b.id?b:null});
+  const req=(path,token,method="GET",body)=>new Request("https://example.test/functions/v1/kkeujeok-api"+path,
+    {method,headers:token?{Authorization:"Bearer "+token}:undefined,body});
+  assert.equal((await handler(req("/me"))).status,401);
+  assert.equal((await handler(req("/me",a.id))).status,200);
+  assert.equal((await handler(req("/jobs/"+id,b.id))).status,404);
+  assert.equal((await handler(req("/jobs/"+uuid(),b.id,"POST","image"))).status,503);
+  assert.equal((await handler(req("/play",b.id,"POST","{}"))).status,503);
+  assert.equal((await handler(req("/maintenance",a.id,"POST","{}"))).status,401);
+  assert.equal((await init(b)).balance,1);
+});
+test("edge: image provider never retries a rejected or timed-out request",async()=>{
+  let calls=0;
+  const generate=imageProvider({IMAGE_MODEL:"mock",OPENAI_API_KEY:"test"},async()=>{calls++;throw new DOMException("timeout","TimeoutError");});
+  await assert.rejects(generate(new Blob(["image"],{type:"image/jpeg"})));
+  assert.equal(calls,1);
+});
+test("edge: maintenance rejects stale tickets and atomically consumes one ticket",async()=>{
+  const handler=createHandler({db,bucket})
+  const ticket=(uuid()+uuid()).replaceAll('-','')
+  const attempt=()=>handler(new Request("https://example.test/maintenance",{
+    method:"POST",headers:{"x-kkeujeok-maintenance":ticket}}))
+  await db`update film.edge_config set cron_secret=${ticket}, cron_expires=now()-interval '1 second'`
+  assert.equal((await attempt()).status,401)
+  await db`update film.edge_config set cron_expires=now()+interval '90 seconds'`
+  const results=await Promise.all([attempt(),attempt()])
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,401])
+  assert.equal((await attempt()).status,401)
+})

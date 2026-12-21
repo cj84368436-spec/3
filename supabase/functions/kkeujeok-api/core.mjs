@@ -1,0 +1,212 @@
+import { check, account, reserve, settle, verify, refund } from "./domain.mjs";
+export const MAX_INPUT = 8 * 1024 * 1024;
+export const MAX_OUTPUT = 12 * 1024 * 1024;
+export const IMAGE_TIMEOUT = 95000;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const original = (j) => j.uid + "/" + j.id + ".jpg";
+const result = (j) => j.uid + "/" + j.id + ".png";
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization,apikey,content-type,x-consent",
+  "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+  "Cache-Control": "no-store"
+};
+const json = (body, status = 200) => Response.json(body, { status, headers: cors });
+async function unwrap(promise) {
+  const { data, error } = await promise;
+  if (error) throw Error("storage");
+  return data;
+}
+// Read bounded input without allocating an arbitrary request body.
+async function readBounded(req, limit) {
+  const len = Number(req.headers.get("content-length") || 0);
+  check(Number.isFinite(len) && len >= 0 && len <= limit, 413);
+  check(req.body, 400);
+  const r = req.body.getReader(), chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const {done,value} = await r.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) { await r.cancel(); check(false, 413); }
+      chunks.push(value);
+    }
+  } finally { r.releaseLock(); }
+  const bytes = new Uint8Array(size);
+  let off = 0;
+  for (const c of chunks) { bytes.set(c, off); off += c.length; }
+  return bytes;
+}
+// JPEG SOF header validation only; no server-side decode, resize, or compositing.
+export function validJpeg(b) {
+  if (b.length < 12 || b[0] !== 255 || b[1] !== 216 ||
+      b[b.length-2] !== 255 || b[b.length-1] !== 217) return false;
+  let p=2;
+  while (p+4 <= b.length) {
+    if (b[p++] !== 255) return false;
+    while (b[p] === 255) p++;
+    const marker=b[p++];
+    if (marker === 218 || marker === 217) return false;
+    if (p+2 > b.length) return false;
+    const len=b[p]*256+b[p+1];
+    if (len<2 || p+len>b.length) return false;
+    if ([192,193,194,195,197,198,199,201,202,203,205,206,207].includes(marker)) {
+      if (len<8) return false;
+      const h=b[p+3]*256+b[p+4], w=b[p+5]*256+b[p+6];
+      return h>0 && w>0 && h<=1536 && w<=1536;
+    }
+    p+=len;
+  }
+  return false;
+}
+export function validPng(b) {
+  if (!(b instanceof Uint8Array) || b.length<33 || b.length>MAX_OUTPUT) return false;
+  if (![137,80,78,71,13,10,26,10].every((x,i)=>b[i]===x) ||
+      String.fromCharCode(...b.subarray(12,16))!=="IHDR") return false;
+  const v=new DataView(b.buffer,b.byteOffset,b.byteLength);
+  const w=v.getUint32(16), h=v.getUint32(20);
+  return w>0 && h>0 && w*h<=32000000;
+}
+export async function clean(db, bucket) {
+  await db`select film.recover_stale_jobs()`;
+  const rows=await db`select * from film.jobs where
+    (not original_removed and state in ('done','failed','ack')) or
+    (not result_removed and state in ('ack','failed')) order by changed limit 25`;
+  for (const j of rows) {
+    const both=j.state!=="done";
+    await unwrap(bucket.remove(both?[original(j),result(j)]:[original(j)]));
+    await db`update film.jobs set original_removed=true,
+      result_removed=case when ${both} then true else result_removed end
+      where id=${j.id}`;
+  }
+}
+// Each job may start the billed provider call only once. A killed worker is never retried.
+export async function runJob(db,bucket,j,generate) {
+  const [claimed]=await db`update film.jobs set state='running',changed=now()
+    where id=${j.id} and uid=${j.uid} and state='queued' returning id`;
+  if (!claimed) return;
+  let usage=null;
+  try {
+    const image=await unwrap(bucket.download(original(j)));
+    const generated=await generate(image);
+    usage=generated.usage ?? null;
+    check(validPng(generated.png));
+    await unwrap(bucket.upload(result(j),generated.png,{contentType:"image/png"}));
+    if (!(await settle(db,j.id,true,usage))) {
+      // Watchdog already refunded this job. Discard late output instead of recharging.
+      await unwrap(bucket.remove([result(j)]));
+    }
+  } catch {
+    // If database is unavailable here, independent SQL watchdog restores once it recovers.
+    await settle(db,j.id,false,usage).catch(()=>{});
+  } finally {
+    try {
+      await unwrap(bucket.remove([original(j)]));
+      await db`update film.jobs set original_removed=true where id=${j.id}
+        and state in ('done','failed','ack')`;
+    } catch { /* periodic cleanup retries */ }
+  }
+}
+export async function reconcile(db,play) {
+  const [row]=await db`select synced from film.sync`;
+  const end=Date.now()-60000;
+  const start=Math.max(end-29*86400000, Number(row?.synced||0)-3600000);
+  if(start>=end)return;
+  let token;
+  // Bound each maintenance invocation; a failed/incomplete page never advances cursor.
+  for(let pageNo=0;pageNo<8;pageNo++) {
+    const q=new URLSearchParams({startTime:String(start),endTime:String(end),type:"0"});
+    if(token)q.set("token",token);
+    const page=await play.voids(q);
+    for(const v of (page.voidedPurchases||[]))await refund(db,v.purchaseToken);
+    token=page.tokenPagination?.nextPageToken;
+    if(!token) {
+      await db`insert into film.sync values(true,${end}) on conflict(singleton)
+        do update set synced=greatest(film.sync.synced,excluded.synced)`;
+      return;
+    }
+  }
+}
+export function createHandler({db,auth,bucket,config,quota,generate,play,defer}) {
+  return async (req)=>{
+    try {
+      if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
+      // Hosted gateway preserves /kkeujeok-api; local tests may use bare paths.
+      const path=new URL(req.url).pathname.replace(/^\/(?:functions\/v1\/)?kkeujeok-api(?=\/|$)/,"") || "/";
+      if(path==="/maintenance"&&req.method==="POST"){
+        const secret=req.headers.get("x-kkeujeok-maintenance");
+        check(secret && /^[a-f0-9]{64}$/.test(secret),401);
+        const tickets=await db`update film.edge_config set cron_secret='', cron_expires=null
+          where singleton and cron_secret=${secret} and cron_expires>clock_timestamp()
+          returning singleton`;
+        check(tickets.length===1,401);
+        await clean(db,bucket);
+        if(play) {
+          // Separate bounded attempts allow later retry without duplicate credit.
+          for(const s of await db`select uid,token from film.sales where not refunded and not consumed
+              order by created limit 3`) {
+            await verify(db,play,s.uid,s.token).catch(()=>{});
+          }
+          await reconcile(db,play);
+        }
+        return json({ok:true});
+      }
+      const jwt=req.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
+      check(jwt,401);
+      const user=await auth(jwt);
+      check(user,401);
+      const conf=await config();
+      const uid=user.id;
+      const a=await account(db,user,conf.claim_pepper);
+      if(path==="/me"&&req.method==="GET"){
+        const [job]=await db`select id,state from film.jobs where uid=${uid} and state in ('upload','queued','running','done')`;
+        return json({...a,job,ai:!!generate,play:play?(play.test?"play-test":"production"):null});
+      }
+      if(path==="/play"&&req.method==="POST"){
+        check(play,503);
+        const body=JSON.parse(new TextDecoder().decode(await readBounded(req,4096)));
+        return json({status:await verify(db,play,uid,body?.token)});
+      }
+      const m=path.match(/^\/jobs\/([^/]+)(\/ack)?$/);
+      if(!m || !uuid.test(m[1]))return json({error:"not found"},404);
+      const id=m[1], j={uid,id};
+      if(m[2]&&req.method==="POST"){
+        const rows=await db`update film.jobs set state='ack',changed=now() where uid=${uid} and id=${id}
+          and state in ('done','ack') returning id`;
+        check(rows.length,404);
+        return new Response(null,{status:204,headers:cors});
+      }
+      if(!m[2]&&req.method==="GET"){
+        const [row]=await db`select uid,id,state from film.jobs where uid=${uid} and id=${id}`;
+        check(row,404);
+        if(row.state!=="done")return json({state:row.state});
+        const png=await unwrap(bucket.download(result(row)));
+        return new Response(png,{headers:{...cors,"Content-Type":"image/png"}});
+      }
+      if(!m[2]&&req.method==="POST"){
+        check(generate,503);
+        check(req.headers.get("x-consent")==="v1"&&req.headers.get("content-type")?.split(";")[0]==="image/jpeg",400);
+        const bytes=await readBounded(req,MAX_INPUT);
+        check(validJpeg(bytes),400);
+        if(await reserve(db,uid,id,quota)){
+          try {
+            await unwrap(bucket.upload(original(j),bytes,{contentType:"image/jpeg"}));
+            const rows=await db`update film.jobs set state='queued',changed=now() where id=${id} and state='upload' returning id`;
+            if(rows.length)defer(runJob(db,bucket,j,generate));
+            else await unwrap(bucket.remove([original(j)]));
+          } catch(e) {
+            await settle(db,id,false).catch(()=>{});
+            throw e;
+          }
+        }
+        return json({id},202);
+      }
+      return json({error:"not found"},404);
+    } catch(e) {
+      const code=[400,401,402,403,404,409,413,429,503].includes(e?.status)?e.status:
+        e?.code==="23505"?409:e instanceof SyntaxError?400:500;
+      return json({error:"request failed"},code);
+    }
+  };
+}

@@ -1,0 +1,4 @@
+# User JWTs are validated against Supabase Auth inside the handler (including ES256).
+# Maintenance calls use a separate DB-generated secret and cannot access user routes.
+[functions.kkeujeok-api]
+verify_jwt = false

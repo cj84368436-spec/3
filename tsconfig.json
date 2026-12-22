@@ -4,6 +4,6 @@
     "strict": true
   },
   "exclude": [
-    "supabase/functions"
+    "supabase/functions", "toss"
   ]
 }

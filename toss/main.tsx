@@ -1,0 +1,526 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { TDSMobileProvider, Button } from "@toss/tds-mobile";
+import {
+  SafeAreaInsets,
+  graniteEvent,
+  closeView,
+} from "@apps-in-toss/web-framework";
+import { toPng } from "html-to-image";
+import art from "../assets/walk.png";
+import { Icon } from "./Icon";
+import {
+  demo,
+  scope,
+  login,
+  shop,
+  packs,
+  pick,
+  exportImage,
+  shareApp,
+} from "./bridge";
+import "./style.css";
+
+type Entry = { id: number; memo: string; weather: string; paper: string };
+type Diary = {
+  entries: Entry[];
+  film: number;
+  orders: string[];
+  pending?: number;
+};
+type Page = "home" | "check" | "busy" | "detail" | "diary" | "shop" | "delete";
+function Calendar({
+  entries,
+  open,
+}: {
+  entries: Entry[];
+  open: (e: Entry) => void;
+}) {
+  const [month, set] = useState(new Date());
+  const y = month.getFullYear(),
+    m = month.getMonth();
+  const move = (n: number) => set(new Date(y, m + n, 1));
+  const days = new Date(y, m + 1, 0).getDate();
+  return (
+    <>
+      <nav>
+        <button aria-label="이전 달" onClick={() => move(-1)}>
+          〈
+        </button>
+        {y}년 {m + 1}월
+        <button aria-label="다음 달" onClick={() => move(1)}>
+          〉
+        </button>
+      </nav>
+      <div className="grid">
+        {Array.from("일월화수목금토", (s) => (
+          <span key={s}>{s}</span>
+        ))}
+        {Array.from({ length: days }, (_, i) => {
+          const day = i + 1;
+          const item = entries.find(
+            (e) =>
+              new Date(e.id).toDateString() ===
+              new Date(y, m, day).toDateString(),
+          );
+          return (
+            <button
+              key={day}
+              style={{
+                gridColumnStart:
+                  day === 1 ? new Date(y, m, 1).getDay() + 1 : undefined,
+              }}
+              disabled={!item}
+              onClick={() => item && open(item)}
+            >
+              {day}
+              {item && <img alt="그림일기" src={art} />}
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+function App() {
+  const [page, go] = useState<Page>("home"),
+    [note, msg] = useState(""),
+    [photo, preview] = useState("");
+  const [cal, toggle] = useState(false),
+    [entry, edit] = useState<Entry>();
+  const [data, set] = useState<Diary>({ entries: [], film: 1, orders: [] });
+  const key = useRef(""),
+    current = useRef(data),
+    sheet = useRef<HTMLDivElement>(null);
+  const [ready, enable] = useState(false),
+    [working, lock] = useState(false);
+  const [store, connect] = useState<Awaited<ReturnType<typeof shop>>>();
+  const [balance, account] = useState<number>();
+  function save(d: Diary) {
+    try {
+      if (!key.current) throw Error();
+      localStorage.setItem(key.current, JSON.stringify(d));
+      current.current = d;
+      set(d);
+      return true;
+    } catch {
+      msg("저장할 수 없어요. 기기 저장 공간을 확인해 주세요.");
+      return false;
+    }
+  }
+  function open(e: Entry) {
+    edit(e);
+    go("detail");
+  }
+  function back() {
+    msg("");
+    preview("");
+    if (page === "home")
+      void closeView().catch(() => msg("상단 닫기 버튼을 눌러 주세요."));
+    else if (page === "delete") go("detail");
+    else if (page === "detail") go("diary");
+    else go("home");
+  }
+  useEffect(() => {
+    const update = (s: ReturnType<typeof SafeAreaInsets.get>) => {
+      document.body.style.paddingBottom = s.bottom + "px";
+      document.body.style.setProperty("--safe", s.bottom + "px");
+    };
+    update(SafeAreaInsets.get());
+    const off = SafeAreaInsets.subscribe({ onEvent: update });
+    scope()
+      .then((k) => {
+        key.current = k;
+        const raw = localStorage.getItem(k);
+        if (raw) {
+          const d: Diary = JSON.parse(raw);
+          current.current = d;
+          set(d);
+          if (d.pending) go("busy");
+        }
+        enable(true);
+      })
+      .catch(() =>
+        msg("사용자 정보를 확인할 수 없어요. 토스에서 다시 열어 주세요."),
+      );
+    return off;
+  }, []);
+  const handler = useRef(back);
+  handler.current = back;
+  useEffect(() => {
+    const b = graniteEvent.addEventListener("backEvent", {
+      onEvent: () => handler.current(),
+    });
+    const h = graniteEvent.addEventListener("homeEvent", {
+      onEvent: () => {
+        preview("");
+        go("home");
+      },
+    });
+    return () => {
+      b();
+      h();
+    };
+  }, []);
+  useEffect(() => {
+    msg("");
+    window.scrollTo(0, 0);
+  }, [page]);
+  useEffect(() => {
+    if (!data.pending || page !== "busy") return;
+    const id = data.pending;
+    const timer = setTimeout(
+      () => {
+        const d = current.current;
+        if (d.pending !== id) return;
+        const e = { id, memo: "", weather: "", paper: "그림만" };
+        if (
+          save({
+            ...d,
+            entries: [e, ...d.entries],
+            pending: undefined,
+            film: d.film - 1,
+          })
+        )
+          open(e);
+      },
+      Math.max(0, id + 2300 - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [page, data.pending]);
+  async function run(task: () => Promise<void>, error: string) {
+    if (working) return;
+    lock(true);
+    msg("");
+    try {
+      await task();
+    } catch (e) {
+      msg(
+        e instanceof Error && e.message === "unsupported"
+          ? "이 기기에서는 이미지를 저장한 뒤 앨범에서 공유해 주세요."
+          : error,
+      );
+    } finally {
+      lock(false);
+    }
+  }
+  function choose(camera: boolean) {
+    return run(async () => {
+      const image = await pick(camera);
+      if (image) {
+        preview(image);
+        go("check");
+      }
+    }, "사진을 열지 못했어요. 취소했거나 권한이 꺼져 있는지 확인해 주세요.");
+  }
+  function start() {
+    preview("");
+    if (
+      data.pending ||
+      (data.film > 0 && save({ ...data, pending: Date.now() }))
+    )
+      go("busy");
+    else go("shop");
+  }
+  function grant(id: string, sku: string) {
+    const pack = packs.find((p) => p.sku === sku),
+      d = current.current;
+    if (!pack || !id) return false;
+    return (
+      d.orders.includes(id) ||
+      save({ ...d, film: d.film + pack.n, orders: [...d.orders, id] })
+    );
+  }
+  const show = balance ?? data.film;
+  const diary = () => {
+    preview("");
+    go("diary");
+  };
+  function send(share: boolean) {
+    return run(async () => {
+      await document.fonts.ready;
+      const png = await toPng(sheet.current!, {
+        pixelRatio: 2,
+        backgroundColor: "white",
+      });
+      await exportImage(png, share);
+      msg(share ? "공유했어요." : "이미지를 저장했어요.");
+    }, "취소했거나 권한이 없어요. 다시 시도해 주세요.");
+  }
+  return (
+    <main>
+      <header>
+        <button
+          aria-label="나의 그림일기"
+          onClick={diary}
+          disabled={!ready || page === "busy"}
+        >
+          <Icon name="book" />
+        </button>
+        <strong>
+          끄적
+          <Icon name="line" size={60} blue />
+        </strong>
+        <button
+          aria-label="홈"
+          onClick={() => {
+            preview("");
+            go("home");
+          }}
+        >
+          <Icon name="camera" />
+        </button>
+      </header>
+      {note && <p role="alert">{note}</p>}
+      {page === "home" && (
+        <>
+          <button
+            className="pill"
+            disabled={!ready}
+            onClick={() => go(data.pending ? "busy" : "shop")}
+          >
+            <Icon name="film" />
+            {data.pending ? "그림 확인" : "필름 " + (show + "장")}
+          </button>
+          <section className="finder">
+            <i />
+            <i />
+            <i />
+            <i />
+            <Icon name="camera" size={48} />
+            <button
+              className="pill"
+              disabled={!ready || working}
+              onClick={() => choose(true)}
+            >
+              카메라 켜기
+            </button>
+            <button disabled={!ready || (!demo && !data.film)} onClick={start}>
+              샘플로 체험하기
+            </button>
+            <small>
+              {!demo && !data.film
+                ? "체험을 마쳤어요. 그림일기에서 다시 볼 수 있어요."
+                : "사진 전송 없이 샘플 그림으로 체험해요."}
+            </small>
+          </section>
+          <nav className="tools">
+            <button disabled={!ready || working} onClick={() => choose(false)}>
+              <Icon name="album" size={36} />
+              앨범
+            </button>
+            <button disabled={!ready || working} onClick={() => choose(true)}>
+              <span className="shutter" />
+              <b>촬영</b>
+            </button>
+            <button disabled={!ready} onClick={diary}>
+              <Icon name="book" size={36} />
+              그림일기
+            </button>
+          </nav>
+        </>
+      )}
+      {page === "check" && (
+        <>
+          <h2>사진 확인</h2>
+          <img className="photo" src={photo} alt="선택한 사진" />
+          <p>
+            사진은 전송하지 않아요. 체험용 필름 1장으로 샘플 그림을 볼 수
+            있어요.
+          </p>
+          <button
+            className="pill"
+            onClick={start}
+            disabled={!demo && !data.film}
+          >
+            샘플 그림 보기
+          </button>
+          <button onClick={back}>다시 고르기</button>
+        </>
+      )}
+      {page === "busy" && (
+        <>
+          <h2>그림 그리는 중</h2>
+          <div className="girl" role="img" aria-label="그림을 그리는 꼬마" />
+          <p>잠시만 기다려 주세요.</p>
+        </>
+      )}
+      {page === "diary" && (
+        <>
+          <h2>나의 그림일기</h2>
+          <button className="pill" onClick={() => toggle(!cal)}>
+            {cal ? "목록 보기" : "달력 보기"}
+          </button>
+          {cal ? (
+            <Calendar entries={data.entries} open={open} />
+          ) : data.entries.length ? (
+            data.entries.map((e) => (
+              <button key={e.id} className="row" onClick={() => open(e)}>
+                <img src={art} alt="" />
+                <span>
+                  {new Date(e.id).toLocaleDateString("ko-KR")}
+                  <br />
+                  {e.memo || "그림일기"}
+                </span>
+              </button>
+            ))
+          ) : (
+            <p>아직 그림일기가 없어요.</p>
+          )}
+          <small>일기와 메모는 이 기기에만 저장돼요.</small>
+        </>
+      )}
+      {page === "detail" && entry && (
+        <>
+          <div ref={sheet} className="sheet">
+            <h2>
+              {new Date(entry.id).toLocaleDateString("ko-KR")} {entry.weather}
+            </h2>
+            <img src={art} alt="샘플 그림" />
+            <small>AI 생성 샘플 · 끄적</small>
+            <div className="paper" data-paper={entry.paper}>
+              {entry.memo}
+            </div>
+          </div>
+          <nav>
+            <select
+              aria-label="종이"
+              value={entry.paper}
+              onChange={(e) => edit({ ...entry, paper: e.target.value })}
+            >
+              {["그림만", "줄노트", "원고지"].map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+            <select
+              aria-label="날씨"
+              value={entry.weather}
+              onChange={(e) => edit({ ...entry, weather: e.target.value })}
+            >
+              <option value="">날씨</option>
+              {["맑음", "흐림", "비", "눈"].map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+          </nav>
+          <textarea
+            aria-label="일기"
+            placeholder="오늘의 이야기를 적어 보세요."
+            maxLength={300}
+            value={entry.memo}
+            onChange={(e) => edit({ ...entry, memo: e.target.value })}
+          />
+          <button
+            className="pill"
+            onClick={() => {
+              if (
+                save({
+                  ...data,
+                  entries: data.entries.map((e) =>
+                    e.id === entry.id ? entry : e,
+                  ),
+                })
+              )
+                diary();
+            }}
+          >
+            일기 저장
+          </button>
+          <nav>
+            <button disabled={working} onClick={() => send(false)}>
+              이미지 저장
+            </button>
+            <button disabled={working} onClick={() => send(true)}>
+              이미지 공유
+            </button>
+            <button onClick={() => go("delete")}>삭제</button>
+          </nav>
+        </>
+      )}
+      {page === "delete" && entry && (
+        <>
+          <h2>일기를 삭제할까요?</h2>
+          <p>삭제한 일기는 복구할 수 없어요.</p>
+          <Button onClick={back}>취소</Button>
+          <button
+            onClick={() => {
+              if (
+                save({
+                  ...data,
+                  entries: data.entries.filter((e) => e.id !== entry.id),
+                })
+              ) {
+                edit(undefined);
+                diary();
+              }
+            }}
+          >
+            일기 삭제
+          </button>
+        </>
+      )}
+      {page === "shop" && (
+        <>
+          <h2>필름 {show}장</h2>
+          <p>
+            사진 한 장을 그림일기로 남겨요.
+            <br />첫 필름 1장은 무료예요. 구매한 필름은 만료되지 않아요.
+          </p>
+          <small>
+            {demo
+              ? "모의 결제 전용 · 실제 청구 없음"
+              : "체험판 · 실제 결제와 사진 변환은 잠겨 있어요."}
+          </small>
+          {!store &&
+            balance === undefined &&
+            (demo || import.meta.env.VITE_TOSS_TEST_ENDPOINT) && (
+              <Button
+                disabled={working}
+                onClick={() =>
+                  run(async () => {
+                    const b = await login();
+                    if (demo) connect(await shop(grant));
+                    else account(b);
+                  }, "로그인을 마치지 못했어요. 다시 시도해 주세요.")
+                }
+              >
+                토스로 로그인
+              </Button>
+            )}
+          {packs.map((p) => {
+            const item = store?.products.find((i) => i.sku === p.sku);
+            return (
+              <button
+                key={p.n}
+                disabled={!item || working}
+                className="pill pack"
+                onClick={() =>
+                  run(async () => {
+                    await store!.buy(p.sku);
+                    msg("체험용 필름을 받았어요.");
+                  }, "모의 결제를 취소했거나 완료하지 못했어요.")
+                }
+              >
+                필름 {p.n}장 · {item?.displayAmount || "예정가 " + p.price}
+              </button>
+            );
+          })}
+          <button onClick={() => run(shareApp, "공유를 마치지 못했어요.")}>
+            끄적 공유하기
+          </button>
+        </>
+      )}
+    </main>
+  );
+}
+const ua = {
+  fontA11y: undefined,
+  fontScale: undefined,
+  isAndroid: /Android/.test(navigator.userAgent),
+  isIOS: /iPhone|iPad/.test(navigator.userAgent),
+};
+createRoot(document.getElementById("root")!).render(
+  <TDSMobileProvider userAgent={ua}>
+    <App />
+  </TDSMobileProvider>,
+);

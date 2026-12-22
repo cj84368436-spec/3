@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 module="$(pwd)/../supabase/functions/kkeujeok-toss/mtls.ts"
 tmp=$(mktemp -d)
-trap 'if [[ -n "${pid:-}" ]]; then kill "$pid" || true; fi; rm -rf "$tmp"' EXIT
+trap 'if [[ -n "${edge:-}" ]]; then kill "$edge" || true; fi; if [[ -n "${pid:-}" ]]; then kill "$pid" || true; fi; rm -rf "$tmp"' EXIT
 cd "$tmp"
 openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=LocalCA -keyout ca.key -out ca.crt -days 1 2>/dev/null
 for name in server client; do
@@ -23,3 +23,38 @@ if(await probe(Deno.createHttpClient({caCerts}))) throw Error('missing cert acce
 if(!await probe(client(read('client.crt'),read('client.key'),caCerts))) throw Error('mTLS failed');
 console.log('mTLS passed')"
 grep -q 'peer did not return a certificate' log
+if command -v edge-runtime >/dev/null; then
+ mkdir main worker
+ cp "$module" worker/mtls.ts
+ cat >main/index.ts <<'MAIN'
+Deno.serve(async req=>{
+ const worker=await EdgeRuntime.userWorkers.create({
+   servicePath:"./worker",memoryLimitMb:128,workerTimeoutMs:10000,
+   cpuTimeSoftLimitMs:1000,cpuTimeHardLimitMs:2000,
+   envVars:["ca.crt","client.crt","client.key"].map(k=>[k,Deno.readTextFileSync(k)])
+ })
+ return worker.fetch(req)
+})
+MAIN
+ cat >worker/index.ts <<'WORKER'
+import {client} from './mtls.ts'
+Deno.serve(async()=>{
+ const caCerts=[Deno.env.get('ca.crt')]
+ async function probe(http){
+   try{
+     const res=await fetch('https://127.0.0.1:38487/',{client:http})
+     return res.ok && (await res.text()).includes('CN=client')
+   }catch{return false}finally{http.close()}
+ }
+ const denied=!await probe(Deno.createHttpClient({caCerts}))
+ const ok=await probe(client(Deno.env.get('client.crt'),Deno.env.get('client.key'),caCerts))
+ return new Response(denied && ok?'PASS':'FAIL')
+})
+WORKER
+ edge-runtime start -i 127.0.0.1 -p 38488 --main-service ./main >edge.log 2>&1 &
+ edge=$!
+ sleep 1
+ result=$(curl -fsS --max-time 12 http://127.0.0.1:38488/) || { tail -16 edge.log; exit 1; }
+ [[ "$result" == PASS ]] && [[ $(grep -c 'peer did not return a certificate' log) -ge 2 ]] || { tail -15 edge.log; tail -12 log;exit 1; }
+ echo 'Supabase Edge Runtime user worker mTLS passed'
+fi

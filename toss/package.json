@@ -1,0 +1,30 @@
+{
+  "name": "kkeujeok-toss",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "tsc --noEmit && vite build && ait build",
+    "mtls": "bash tests/mtls.sh",
+    "verify": "node tests/bundle.mjs"
+  },
+  "dependencies": {
+    "@apps-in-toss/web-framework": "3.13.0",
+    "@emotion/react": "^11.14.0",
+    "@toss/tds-mobile": "^2.5.1",
+    "html-to-image": "^2.3.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@apps-in-toss/ait-format": "1.0.0",
+    "@apps-in-toss/devtools": "3.13.0",
+    "@types/node": "^24.19.5",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "deno": "^2.9.10",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  }
+}

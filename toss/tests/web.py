@@ -1,0 +1,93 @@
+"""Run with npm run dev on loopback. Only the official SDK 3 mock is allowed."""
+from playwright.sync_api import sync_playwright
+import os, pathlib, struct
+out=pathlib.Path(os.environ.get("CAPTURE_DIR","/tmp"))
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
+ page=b.new_page(viewport={'width':390,'height':844})
+ page.set_default_timeout(7500)
+ errors=[]
+ page.on('pageerror',lambda x:errors.append(str(x)))
+ page.route('**/*',lambda r:r.continue_() if r.request.url.startswith('http://127.0.0.1:5173/') else r.abort())
+ page.goto('http://127.0.0.1:5173/')
+ def visible(s):page.get_by_text(s,exact=True).first.wait_for()
+ def click(s):page.get_by_role('button',name=s,exact=True).click()
+ def snap(s):page.screenshot(path=str(out/('toss-'+s+'.png')))
+ visible('필름 1장')
+ page.wait_for_function('document.querySelector(".pill:enabled")!==null')
+ page.evaluate('document.fonts.ready')
+ snap('home')
+ for s in ['촬영','앨범']:
+  click(s);visible('사진 확인');assert page.locator('.photo').evaluate('i=>i.naturalWidth>0')
+  click('다시 고르기')
+ print('camera + album PASS',flush=True)
+ click('필름 1장');click('토스로 로그인')
+ visible('필름 10장 · 1,900원')
+ snap('shop')
+ for n,price,result,expected in [(10,'1,900','Cancel',1),(10,'1,900','Success',11),(25,'3,900','Success',36)]:
+  click(f'필름 {n}장 · {price}원')
+  page.locator('button').filter(has_text=result).last.click()
+  visible(f'필름 {expected}장')
+  if result=='Cancel': visible('모의 결제를 취소했거나 완료하지 못했어요.')
+ print('login + IAP PASS',flush=True)
+ click('홈');click('샘플로 체험하기')
+ girl=page.locator('.girl')
+ girl.wait_for()
+ frames=set()
+ for _ in range(10):
+  frames.add(girl.evaluate('e=>getComputedStyle(e).backgroundPosition'))
+  page.wait_for_timeout(100)
+ assert len(frames)==4,frames
+ snap('girl')
+ page.reload()
+ visible('일기 저장')
+ snap('detail')
+ page.get_by_label('일기',exact=True).fill('산책한 날')
+ page.get_by_label('날씨').select_option(label='맑음')
+ page.get_by_label('종이').select_option(label='줄노트')
+ click('일기 저장');click('홈');visible('필름 35장');page.reload();visible('필름 35장')
+ click('그림일기');click('달력 보기');click('이전 달')
+ assert page.locator('.grid img').count()==0
+ click('다음 달');snap('calendar')
+ page.locator('.grid img').click()
+ assert page.locator('textarea').input_value()=='산책한 날'
+ page.locator('textarea').fill('강아지와 산책한 날')
+ click('일기 저장')
+ page.locator('.grid img').click()
+ assert page.locator('textarea').input_value()=='강아지와 산책한 날'
+ print('animation + reload + calendar + edit PASS',flush=True)
+ with page.expect_download(timeout=12000) as d:
+  click('이미지 저장')
+ png=d.value.path().read_bytes()
+ assert png[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>I',png[16:20])[0]>=600
+ (out/'toss-export.png').write_bytes(png)
+ print('PNG PASS',len(png),flush=True)
+ click('이미지 공유');visible('이 기기에서는 이미지를 저장한 뒤 앨범에서 공유해 주세요.')
+ click('삭제');click('취소');click('삭제');click('일기 삭제')
+ page.reload();click('그림일기');visible('아직 그림일기가 없어요.')
+ page.set_viewport_size({'width':320,'height':568})
+ click('홈');visible('필름 35장')
+ assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+ snap('small')
+ page.evaluate('''async()=>{const {aitState}=await import('/tests/mock.ts')
+ window.mock=aitState;aitState.patch('permissions',{camera:'denied'})}''')
+ click('촬영')
+ page.get_by_role('alert').wait_for()
+ click('앨범');visible('사진 확인')
+ page.evaluate("mock.trigger('backEvent')")
+ visible('필름 35장')
+ click('그림일기')
+ page.evaluate("mock.trigger('homeEvent')")
+ visible('필름 35장')
+ page.route('http://127.0.0.1:5173/', lambda r:r.fulfill(content_type="text/html",body='''<!DOCTYPE html><meta charset="utf-8"><div id="root"></div><script type="module">
+ import {aitState} from "/tests/mock.ts"
+ aitState.patch("auth",{anonymousKeyHash:"other-toss-test"})
+ await import("/main.tsx")
+ </script>'''))
+ page.reload()
+ page.wait_for_function('document.querySelector(".pill:enabled")!==null')
+ visible('필름 1장')
+ print('denied camera + navigation + account switch PASS')
+ assert not errors,errors
+ print('share fallback + delete + 320px PASS')
+ b.close()

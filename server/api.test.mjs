@@ -671,3 +671,38 @@ test("retired SKUs cannot mint new film but existing purchases can finish and re
     assert.equal((await init(user)).balance,1)
   }
 })
+
+test('Toss sandbox binds the user and order, grants once and refunds once',async()=>{
+ const {sync}=await import('../supabase/functions/kkeujeok-toss/ledger.mjs')
+ const skus=new Map([['a','kkeujeok.film.10'],['b','kkeujeok.film.25']])
+ let userKey=22,status='PAYMENT_COMPLETED',sku='a',purchaserMatched=true
+ const request=async(path,body,headers)=>{
+   if(path.endsWith('generate-token'))return {accessToken:'mock'}
+   if(path.endsWith('login-me'))return {userKey}
+   assert.equal(headers['x-toss-user-key'],String(userKey))
+   return {orderId:body.orderId,status,sku,purchaserMatched}
+ }
+ const run=(orderId,referrer='SANDBOX')=>sync(db,request,pepper,skus,{authorizationCode:'mock',referrer,orderId})
+ await assert.rejects(run(undefined,'DEFAULT'))
+ assert.equal((await run()).balance,1)
+ assert.equal((await run()).balance,1)
+ purchaserMatched=false
+ await assert.rejects(run('one'))
+ purchaserMatched=true
+ const grants=await Promise.all([run('one'),run('one')])
+ assert.deepEqual(grants.map(g=>g.balance),[11,11])
+ userKey++
+ await assert.rejects(run('one'))
+ userKey--
+ sku='b'
+ status='ORDER_IN_PROGRESS'
+ await assert.rejects(run('two'))
+ status='PURCHASED'
+ assert.equal((await run('two')).balance,36)
+ status='REFUNDED'
+ assert.equal((await run('two')).balance,11)
+ assert.equal((await run('two')).balance,11)
+ await run('void')
+ status='PURCHASED'
+ await assert.rejects(run('void'))
+})

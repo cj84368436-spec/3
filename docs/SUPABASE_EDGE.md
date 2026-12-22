@@ -25,7 +25,8 @@ Supabase Secrets 기본 제공 SUPABASE_URL, SUPABASE_DB_URL 및 서버 전용 �
 - EXPO_PUBLIC_API_URL은 더 이상 필요하지 않다. Supabase URL에서 함수 URL을 구성한다.
 
 서버 비밀값은 Supabase Edge Functions Secrets에만 설정한다. 사용자가 별도 유료 승인하기 전에는 설정하지 않는다.
-- OPENAI_API_KEY, IMAGE_MODEL, IMAGE_QUALITY, MAX_WON_PER_CALL, DAY_WON, MONTH_WON, USER_DAILY (양의 정수 비용 상한)
+- [출시 그림체](IMAGE_PROMPT.md)는 IMAGE_MODEL=gpt-image-2.6-sunburst 및 IMAGE_QUALITY=low로 고정한다. 모델 미설정 또는 값이 다르면 비활성화된다. 품질 생략 시 low를 쓴다. 모델 선택과 실제 유료 활성화 승인은 별개다.
+- OPENAI_API_KEY, MAX_WON_PER_CALL, DAY_WON, MONTH_WON, USER_DAILY (양의 정수 비용 상한)
 - ENABLE_IMAGE_API=approved 및 국외 이전 고지 확정 후 TRANSFER_NOTICE_APPROVED=v2 (다른 값/미설정 시 AI 호출 불가)
 - PLAY_MODE=play-test, GOOGLE_SERVICE_ACCOUNT_JSON (비밀키 JSON). 미설정 시 결제 검증 비활성화. 프로덕션 판매는 별도 승인.
 - Auth 이메일 OTP 템플릿, SMTP, 이메일 확인 및 익명 로그인 제한은 별도 실사용 설정/테스트 필요. Free 요금제 이메일 템플릿/발송 제한도 확인한다.

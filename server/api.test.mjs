@@ -4,7 +4,7 @@ import PG from "embedded-postgres";
 import postgres from "postgres";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { randomUUID as uuid } from "node:crypto";
+import { createHash, randomUUID as uuid } from "node:crypto";
 import sharp from "sharp";
 import request from "supertest";
 import { api, work, clean, reconcile } from "./api.mjs";
@@ -362,7 +362,7 @@ test("edge: reject unauthenticated, disabled AI and payment, cross-user read",as
 });
 test("edge: image provider never retries a rejected or timed-out request",async()=>{
   let calls=0;
-  const generate=imageProvider({IMAGE_MODEL:"gpt-image-2.6-flare",OPENAI_API_KEY:"test"},async()=>{calls++;throw new DOMException("timeout","TimeoutError");});
+  const generate=imageProvider({IMAGE_MODEL:"gpt-image-2.6-sunburst",OPENAI_API_KEY:"test"},async()=>{calls++;throw new DOMException("timeout","TimeoutError");});
   await assert.rejects(generate(new Blob(["image"],{type:"image/jpeg"})));
   assert.equal(calls,1);
 });
@@ -470,20 +470,28 @@ test("failed consumption retries under concurrent maintenance, then concurrent r
  assert.equal((await db`select * from film.ledger where ref=${token} and event='refund'`).length,1)
  assert.ok((await db`select refunded_at from film.sales where token=${token}`)[0].refunded_at)
 })
-test("retired and unknown image models fail before fetch, JSON edit contract uses mock only",async()=>{
+test("release profile rejects other models and qualities before fetch, Sunburst edit uses pinned prompt",async()=>{
  let calls=0
  const mock=async(url,{body})=>{
    calls++;assert.equal(url,"https://api.openai.com/v1/images/edits")
    const edit=JSON.parse(body)
+   assert.equal(edit.model,"gpt-image-2.6-sunburst")
+   assert.equal(edit.quality,"low")
+   assert.equal(createHash("sha256").update(edit.prompt).digest("hex"),"53e3257055831c1e219b03d53265ddd9ba6db01566f2163e9c3cba5c290fe169")
+   for(const phrase of ["모찌처럼 통통하고 둥근 볼","작은 검은 점 눈을 정확히 두 개","가느다란 무심한 일자 입","얼굴 너비의 약 25~32%","피부는 채색하지 않고","불규칙한 윤곽선","지그재그 선","흰 종이가 불규칙하게 드러나도록"])
+     assert.ok(edit.prompt.includes(phrase),phrase)
+   assert.ok(!edit.prompt.includes("원본 피부색"))
    assert.equal(edit.store,false);assert.equal(edit.images[0].image_url,"data:image/jpeg;base64,ZmlsZQ==")
    assert.equal(edit.output_format,"png");assert.equal(edit.n,1)
    return Response.json({data:[{b64_json:"YWJj"}]})
  }
- const run=IMAGE_MODEL=>imageProvider({IMAGE_MODEL},mock)(new Blob(["file"],{type:"image/jpeg"}))
- for(const id of ["dall-e-3","gpt-image-1","gpt-image-1-mini","gpt-image-1.5","gpt-image-2","unknown"])
+ const run=(IMAGE_MODEL,IMAGE_QUALITY)=>imageProvider({IMAGE_MODEL,IMAGE_QUALITY},mock)(new Blob(["file"],{type:"image/jpeg"}))
+ for(const id of ["dall-e-3","gpt-image-1","gpt-image-1-mini","gpt-image-1.5","gpt-image-2","unknown","gpt-image-2.6-flare",undefined])
    await assert.rejects(run(id),{status:503})
+ const model="gpt-image-2.6-sunburst"
+ for(const quality of ["medium","high","auto","",null])await assert.rejects(run(model,quality),{status:503})
  assert.equal(calls,0)
- for(const id of ["gpt-image-2.6-flare","gpt-image-2.6-sunburst"])assert.equal((await run(id)).png.length,3)
+ for(const quality of ["low",undefined])assert.equal((await run(model,quality)).png.length,3)
  assert.equal(calls,2)
 })
 test("deletion blocks queued generation and cleanup retries after Auth failure",async()=>{

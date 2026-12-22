@@ -1,4 +1,4 @@
-"""Usage: ANDROID_HOME=... python tests/verify-apks.py arm64.apk x86_64.apk"""
+"""Usage: ANDROID_HOME=... python tests/verify-apks.py arm64.apk x86_64.apk [--demo]"""
 import hashlib, os, re, struct, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
@@ -36,7 +36,20 @@ def check(path,abi,machine,triple):
             assert not needed-names-system,(name,needed-names-system)
             print(name,'ELF LOAD min',min(h[-1] for h in loads))
         js=z.read('assets/index.android.bundle')
-        assert b'eifblvimushksrvfhhdi.supabase.co' in js and b'sb_publishable_' in js
+        sheet=Path(__file__).resolve().parents[1]/'assets/drawing-girl.jpg'
+        # Release builds shorten drawable filenames. Resolve the resource table first.
+        table=subprocess.check_output([tools/'aapt2','dump','resources',path],text=True)
+        image=re.search(r'drawable/assets_drawinggirl\s+\(mdpi\) \(file\) (\S+)',table)
+        assert image and z.read(image[1])==sheet.read_bytes()
+        assert b'fixturePNG' not in js
+        assert b'drawing-girl' in js
+        # The SDK also contains bare key-type prefixes. Match only a configured public key.
+        public=bool(re.search(rb'sb_publishable_[a-zA-Z0-9_-]{30,}',js))
+        if '--demo' in sys.argv:
+            assert not public
+        else:
+            assert b'eifblvimushksrvfhhdi.supabase.co' in js and public
+        print('Verified drawing asset, mode', 'demo' if '--demo' in sys.argv else 'play-test')
         # The Supabase SDK contains the literal key-type prefix in its JWT guard.
         assert not re.search(rb'(?:sb_secret_|sk-proj-)[A-Za-z0-9_-]{24,}',js)
         print('ELF64 libraries',len(files),'unresolved DT_NEEDED 0, sha256',hashlib.sha256(path.read_bytes()).hexdigest())

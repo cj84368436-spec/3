@@ -554,3 +554,51 @@ test("operator queue escapes text and rejects a second decision",async()=>{
  assert.equal(await decide(db,receipt,"unsafe"),true)
  assert.equal(await decide(db,receipt,"no_violation"),false)
 })
+
+test("fresh Edge handler restores completed PNG or one refund after the original client disappears",async()=>{
+ const input=sharp({create:{width:64,height:64,channels:3,background:"white"}})
+ const jpeg=await input.clone().jpeg().toBuffer(),png=await input.clone().png().toBuffer()
+ for(const outcome of ["done","failed","timeout","watchdog"]){
+   const user=u(),id=uuid(),path="/jobs/"+id
+   let worker,calls=0,release
+   const gate=new Promise(resolve=>{release=resolve})
+   const create=()=>createHandler({db,bucket,quota,auth:async()=>user,config:async()=>({claim_pepper:pepper}),
+     defer:promise=>{worker=promise},
+     generate:async()=>{
+       calls++
+       await gate
+       if(outcome==="timeout")throw new DOMException("timeout","TimeoutError")
+       if(outcome==="failed")throw Error("provider unavailable")
+       return {png,usage:null}
+     }})
+   const request=(route,body)=>new Request("https://test.invalid"+route,{
+      method:body?"POST":"GET",body,headers:{Authorization:"Bearer mock","Content-Type":"image/jpeg","x-consent":"transfer-v2"}})
+   assert.equal((await create()(request(path,jpeg))).status,202)
+   for(let i=0;i<100&&!calls;i++)await new Promise(r=>setTimeout(r,10))
+   assert.equal(calls,1)
+   assert.equal((await init(user)).balance,0)
+   if(outcome==="watchdog"){
+     await db`update film.jobs set changed=now()-interval '4 minutes' where id=${id}`
+     await Promise.all([1,2].map(()=>db`select film.recover_stale_jobs()`))
+   }
+   release()
+   await worker
+   const resumed=create()
+   const me=await (await resumed(request("/me"))).json()
+   assert.equal(me.balance,outcome==="done"?0:1)
+   const result=await resumed(request(path))
+   assert.equal(result.status,200)
+   if(outcome==="done"){
+     assert.equal(me.job.id,id)
+     assert.deepEqual(Buffer.from(await result.arrayBuffer()),png)
+     for(let i=0;i<2;i++)assert.equal((await resumed(request(path+"/ack","{}"))).status,204)
+   }else{
+     assert.equal(me.job,undefined)
+     assert.equal((await result.json()).state,"failed")
+   }
+   await edgeClean(db,bucket)
+   assert.equal(data.has(user.id+"/"+id+".png"),false)
+   assert.equal((await db`select count(*)::int as n from film.ledger where event='release' and ref=${id}`)[0].n,outcome==="done"?0:1)
+   assert.equal(calls,1)
+ }
+})

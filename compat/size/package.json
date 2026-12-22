@@ -1,0 +1,8 @@
+{
+  "name": "@kkeujeok/size-compat",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "safe-image-size": "npm:image-size@2.4.0"
+  }
+}

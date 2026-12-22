@@ -5,6 +5,7 @@ export async function requestDeletion(db,uid) {
  await db.begin(async t=>{
    await t`insert into film.accounts(uid,deletion_requested) values(${uid},now())
      on conflict(uid) do update set deletion_requested=coalesce(film.accounts.deletion_requested,now())`
+   await t`delete from film.reports where uid=${uid}`
    await t`update film.jobs set state='expired' where uid=${uid} and state='done'`
  })
 }
@@ -41,6 +42,8 @@ export async function expireData(db) {
  await db`update film.jobs set state='expired' where state='done' and
  (changed<=now()-interval '7 days' or uid in (select uid from film.accounts where deletion_requested is not null))`
  await db`delete from film.erased_costs where created<=now()-interval '31 days'`
+ await db`update film.reports set detail=null,preview_jpeg=null
+   where (detail is not null or preview_jpeg is not null) and created<=now()-interval '7 days'`
  await db`delete from film.reports where created < now()-interval '90 days'`
  await db`delete from film.free_claims c using film.accounts a where c.uid=a.uid and a.erased_at < now()-interval '90 days'`
  await db`delete from film.voids where received<now()-interval '5 years'`

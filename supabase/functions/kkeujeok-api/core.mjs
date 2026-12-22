@@ -40,7 +40,7 @@ async function readBounded(req, limit) {
   return bytes;
 }
 // JPEG SOF header validation only; no server-side decode, resize, or compositing.
-export function validJpeg(b) {
+export function validJpeg(b,preview=false) {
   if (b.length < 12 || b[0] !== 255 || b[1] !== 216 ||
       b[b.length-2] !== 255 || b[b.length-1] !== 217) return false;
   let p=2;
@@ -48,6 +48,7 @@ export function validJpeg(b) {
     if (b[p++] !== 255) return false;
     while (b[p] === 255) p++;
     const marker=b[p++];
+    if (preview && (marker===254 || (marker>=225 && marker<=239))) return false;
     if (marker === 218 || marker === 217) return false;
     if (p+2 > b.length) return false;
     const len=b[p]*256+b[p+1];
@@ -55,6 +56,7 @@ export function validJpeg(b) {
     if ([192,193,194,195,197,198,199,201,202,203,205,206,207].includes(marker)) {
       if (len<8) return false;
       const h=b[p+3]*256+b[p+4], w=b[p+5]*256+b[p+6];
+      if(preview)return h>0 && h<=512 && w===256;
       return h>0 && w>0 && h<=1536 && w<=1536;
     }
     p+=len;
@@ -173,10 +175,17 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
         return json({...a,job,ai:!!generate,play:play?(play.test?"play-test":"production"):null});
       }
       if(path==="/reports"&&req.method==="POST"){
-        const {job,reason}=JSON.parse(new TextDecoder().decode(await readBounded(req,1024)));
+        const {job,reason,detail="",thumbnail,sharePreview}=JSON.parse(new TextDecoder().decode(await readBounded(req,90000)));
+        check(typeof detail==="string"&&detail.length<=200&&!/[\u0000-\u0008\u000b-\u001f\u007f]/.test(detail),400);
+        let preview=null;
+        if(thumbnail!==undefined){
+          check(sharePreview===true&&typeof thumbnail==="string"&&thumbnail.length<=87384,400);
+          try{preview=Uint8Array.from(atob(thumbnail),c=>c.charCodeAt(0))}catch{check(false,400)}
+          check(preview.length<=65536&&validJpeg(preview,true),400);
+        }
         check(uuid.test(job)&&["harm","sexual","privacy","hate","other"].includes(reason),400);
-        const [r]=await db`insert into film.reports(uid,job,reason)
-          select uid,id,${reason} from film.jobs where id=${job} and uid=${uid} and state in ('done','ack','expired')
+        const [r]=await db`insert into film.reports(uid,job,reason,detail,preview_jpeg)
+          select uid,id,${reason},${detail.trim()||null},${preview} from film.jobs where id=${job} and uid=${uid} and state in ('done','ack','expired')
           on conflict(uid,job,reason) do update set reason=excluded.reason returning id`;
         check(r,404);
         return json({receipt:r.id},201);

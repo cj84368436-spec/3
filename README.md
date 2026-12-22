@@ -1,5 +1,7 @@
 # 끄적 · Android 우선 / Supabase 단독 백엔드
 
+5차 [달력·신고 검토·보안·APK 검증](docs/QA5.md)과 [이미지 모델 비교 계획](docs/MODEL_TEST.md)을 참조한다.
+
 4차 작업은 [검증 기록과 확인 경로](docs/QA4.md), [개인정보처리방침 및 사진 국외 이전 초안](docs/PRIVACY.md)을 참조한다.
 
 3차 작업은 cj84368436-spec/3의 4802de6과 PR #1을 기준으로 한다. Expo SDK 54, React Native, TypeScript와 Expo Router를 유지한다. Android에서 먼저 검증하고 iOS 출시는 보류한다. Supabase 테스트 DB/Edge Function/Cron이 구축되었다. 실제 유료 AI와 결제는 비활성화했다. [3차 검증과 기기 확인 방법](docs/QA3.md)을 참조한다.

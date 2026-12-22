@@ -1,0 +1,45 @@
+../kkeujeok-v5-arm64.apk arm64-v8a signature v2/v3 OK, zipalign -P 16 OK, certificate 69607199ce5c88116800429f32da57a2a1a49c79d88eb56476b4460ed51b8608
+lib/arm64-v8a/libappmodules.so ELF LOAD min 16384
+lib/arm64-v8a/libbarhopper_v3.so ELF LOAD min 16384
+lib/arm64-v8a/libc++_shared.so ELF LOAD min 16384
+lib/arm64-v8a/libexpo-modules-core.so ELF LOAD min 16384
+lib/arm64-v8a/libfbjni.so ELF LOAD min 16384
+lib/arm64-v8a/libgifimage.so ELF LOAD min 16384
+lib/arm64-v8a/libhermes.so ELF LOAD min 16384
+lib/arm64-v8a/libhermestooling.so ELF LOAD min 16384
+lib/arm64-v8a/libimage_processing_util_jni.so ELF LOAD min 16384
+lib/arm64-v8a/libimagepipeline.so ELF LOAD min 16384
+lib/arm64-v8a/libjsi.so ELF LOAD min 16384
+lib/arm64-v8a/libnative-filters.so ELF LOAD min 16384
+lib/arm64-v8a/libnative-imagetranscoder.so ELF LOAD min 16384
+lib/arm64-v8a/libreact_codegen_rnscreens.so ELF LOAD min 16384
+lib/arm64-v8a/libreact_codegen_rnsvg.so ELF LOAD min 16384
+lib/arm64-v8a/libreact_codegen_safeareacontext.so ELF LOAD min 16384
+lib/arm64-v8a/libreactnative.so ELF LOAD min 16384
+lib/arm64-v8a/librnscreens.so ELF LOAD min 16384
+lib/arm64-v8a/libstatic-webp.so ELF LOAD min 16384
+lib/arm64-v8a/libsurface_util_jni.so ELF LOAD min 16384
+ELF64 libraries 20 unresolved DT_NEEDED 0, sha256 e7610efbcac44df4a37c976eaef5121278278b4bc658c555421ff186ce4d9441
+../kkeujeok-v5-x86_64.apk x86_64 signature v2/v3 OK, zipalign -P 16 OK, certificate 69607199ce5c88116800429f32da57a2a1a49c79d88eb56476b4460ed51b8608
+lib/x86_64/libappmodules.so ELF LOAD min 16384
+lib/x86_64/libbarhopper_v3.so ELF LOAD min 16384
+lib/x86_64/libc++_shared.so ELF LOAD min 16384
+lib/x86_64/libexpo-modules-core.so ELF LOAD min 16384
+lib/x86_64/libfbjni.so ELF LOAD min 16384
+lib/x86_64/libgifimage.so ELF LOAD min 16384
+lib/x86_64/libhermes.so ELF LOAD min 16384
+lib/x86_64/libhermestooling.so ELF LOAD min 16384
+lib/x86_64/libimage_processing_util_jni.so ELF LOAD min 16384
+lib/x86_64/libimagepipeline.so ELF LOAD min 16384
+lib/x86_64/libjsi.so ELF LOAD min 16384
+lib/x86_64/libnative-filters.so ELF LOAD min 16384
+lib/x86_64/libnative-imagetranscoder.so ELF LOAD min 16384
+lib/x86_64/libreact_codegen_rnscreens.so ELF LOAD min 16384
+lib/x86_64/libreact_codegen_rnsvg.so ELF LOAD min 16384
+lib/x86_64/libreact_codegen_safeareacontext.so ELF LOAD min 16384
+lib/x86_64/libreactnative.so ELF LOAD min 16384
+lib/x86_64/librnscreens.so ELF LOAD min 16384
+lib/x86_64/libstatic-webp.so ELF LOAD min 16384
+lib/x86_64/libsurface_util_jni.so ELF LOAD min 16384
+ELF64 libraries 20 unresolved DT_NEEDED 0, sha256 e763e48e0b07241a6e9b2428995866b03064cc1093d8cf4a580d12aec0ea5e53
+Identical signer, native library names and Hermes bundle 677f389a8d6f6078f912f3ea6d7419b1b95d7eee53daf5f62c71e03f3b18aa85

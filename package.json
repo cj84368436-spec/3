@@ -41,6 +41,30 @@
     "react-native-url-polyfill": "^4.0.0",
     "react-native-view-shot": "4.0.3",
     "react-native-web": "^0.21.2",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "image-size": "file:compat/size",
+    "decode-uri-component": "file:compat/uri",
+    "tar": "file:compat/tar"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "overrides": {
+    "simple-plist": {
+      "plist": "5.0.1"
+    },
+    "css-select@5": {
+      "css-what": "8.1.0"
+    },
+    "@expo/metro-config": {
+      "postcss": "8.5.35"
+    },
+    "glob@13": "15.0.9",
+    "minimatch@9": "11.0.21",
+    "minimatch@10": "11.0.21",
+    "semver@~7.6.3": "7.8.6",
+    "image-size": "$image-size",
+    "decode-uri-component": "$decode-uri-component",
+    "tar": "$tar"
   }
 }

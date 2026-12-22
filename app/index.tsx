@@ -1,3 +1,4 @@
+import {Month} from "../calendar"
 import {DeleteAccount,Privacy,Report,transfer} from "../safety"
 import {sendReceipt} from "../recovery"
 import {
@@ -156,6 +157,10 @@ function Diary({
   const key = connected
     ? "kkeujeok.live." + mode + "." + uid
     : "kkeujeok.demo.1";
+  const [calendar,showCalendar]=useState(false),[month,moveMonth]=useState(()=>new Date());
+  function openEntry(e:Entry){
+    select(e.id);write(e.memo);chooseSheet(e.style||"plain");chooseWeather(e.weather||"");go("detail");
+  }
   const [account, update] = useState<Account>(),
     [consent, agree] = useState(false);
 
@@ -900,24 +905,15 @@ function Diary({
               <Text style={[bold, { fontSize: 31 }]}>나의 그림일기</Text>
               <Icon blue name="rays" />
             </View>
-            <Text
-              style={[
-                bold,
-                {
-                  alignSelf: "flex-start",
-                  flexShrink: 0,
-                  margin: 12,
-                  backgroundColor: sky,
-                  fontSize: 19,
-                  paddingHorizontal: 12,
-                  borderRadius: 16,
-                  overflow: "hidden",
-                },
-              ]}
-            >
-              오늘의 기록
-            </Text>
-            <ScrollView style={{ flex: 1 }}>
+            <View style={[row,{justifyContent:"flex-start",gap:4,marginLeft:6}]}>
+              {["오늘의 기록","달력"].map((label,i)=>
+                <Pressable key={label} accessibilityRole="button" accessibilityState={{selected:calendar===!!i}}
+                  style={{minHeight:46,justifyContent:"center"}} onPress={()=>showCalendar(!!i)}>
+                  <Text style={[bold,{backgroundColor:calendar===!!i?sky:"white",fontSize:19,paddingHorizontal:12,borderRadius:16,overflow:"hidden"}]}>{label}</Text>
+                </Pressable>)}
+            </View>
+            <ScrollView key={calendar?"month":"list"} style={{flex:1}}>
+              {calendar?<Month entries={data.entries} month={month} move={moveMonth} open={openEntry}/>:<>
               {!data.entries.length && (
                 <Text style={note}>
                   아직 기록이 없어요. 첫 그림을 남겨 보세요.
@@ -928,13 +924,7 @@ function Diary({
                 return (
                   <Pressable
                     key={e.id}
-                    onPress={() => {
-                      select(e.id);
-                      write(e.memo);
-                      chooseSheet(e.style || "plain");
-                      chooseWeather(e.weather || "");
-                      go("detail");
-                    }}
+                    onPress={()=>openEntry(e)}
                     style={[
                       row,
                       {
@@ -982,7 +972,7 @@ function Diary({
                     </View>
                   </Pressable>
                 );
-              })}
+              })}</>}
             </ScrollView>
             <Button
               icon="camera"

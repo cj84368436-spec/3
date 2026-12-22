@@ -1,0 +1,6 @@
+{
+  "name": "@kkeujeok/tar-compat",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": { "safe-tar": "npm:tar@8.1.12" }
+}

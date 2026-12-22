@@ -43,6 +43,7 @@ before(async () => {
   await db.unsafe(readFileSync("migrations/002_edge.sql", "utf8"));
   await db.unsafe(readFileSync("migrations/005_single_use_maintenance.sql", "utf8"));
   await db.unsafe(readFileSync("migrations/006_account_and_recovery.sql", "utf8"));
+  await db.unsafe(readFileSync("migrations/007_report_review.sql", "utf8"));
 });
 after(async () => {
   await db.end();
@@ -499,4 +500,57 @@ test("deletion blocks queued generation and cleanup retries after Auth failure",
  await db`update film.accounts set delete_attempt=null where uid=${uid}`
  await erasePending(db,async()=>{})
  assert.ok((await db`select erased_at from film.accounts where uid=${uid}`)[0].erased_at)
+})
+
+test("private review requires opt-in for thumbnail, exposes no account, scrubs evidence on decision",async()=>{
+ const user=u(),job=await done(user)
+ const jpeg=await sharp({create:{width:256,height:300,channels:3,background:'white'}}).jpeg().toBuffer()
+ const report={job,reason:"harm",detail:"그림 왼쪽 확인",thumbnail:jpeg.toString('base64')}
+ const send=payload=>postAs(user)("/reports",payload)
+ assert.equal((await send(report)).status,400)
+ report.sharePreview=true
+ for(const changed of [{thumbnail:"bad"},{detail:"x".repeat(201)},{thumbnail:"x".repeat(96000)}]){
+   assert.ok([400,413].includes((await send({...report,...changed})).status))
+ }
+ assert.equal((await postAs(u())("/reports",report)).status,404)
+ const res=await send(report)
+ assert.equal(res.status,201)
+ const {receipt}=await res.json()
+ const review=fn=>db.begin(async t=>{await t`set local role kkeujeok_reviewer`;return fn(t)})
+ await assert.rejects(review(t=>t`select uid from film.reports`),{code:"42501"})
+ await review(async t=>{
+    const [row]=await t`select detail,preview_jpeg from film.reports where id=${receipt}`
+    assert.equal(row.detail,report.detail)
+    assert.ok(jpeg.equals(row.preview_jpeg))
+    await t`update film.reports set status='reviewed',decision='unsafe' where id=${receipt}`
+ })
+ assert.equal((await send(report)).status,201)
+ const [closed]=await db`select * from film.reports where id=${receipt}`
+ assert.equal(closed.preview_jpeg,null);assert.equal(closed.detail,null);assert.equal(closed.decision,"unsafe")
+ assert.ok(closed.reviewed_at)
+})
+test("review cutoff at seven days even before cleanup, evidence purged, receipt retained",async()=>{
+ const a=u(),job=await done(a)
+ const {receipt}=await (await postAs(a)("/reports",{job,reason:"other",detail:"오른쪽 위"})).json()
+ await db`update film.reports set created=now()-interval '7 days' where id=${receipt}`
+ await db.begin(async t=>{
+  await t`set local role kkeujeok_reviewer`
+  assert.equal((await t`select id from film.reports where id=${receipt}`).length,0)
+ })
+ await edgeClean(db,bucket)
+ assert.equal((await db`select detail from film.reports where id=${receipt}`)[0].detail,null)
+})
+
+import {nextReport,decide,reviewPage} from "./review.mjs"
+test("operator queue escapes text and rejects a second decision",async()=>{
+ const a=u(),job=await done(a)
+ const {receipt}=await (await postAs(a)("/reports",{job,reason:"other",detail:"<script>bad</script>"})).json()
+ await db`update film.reports set created=now()-interval '5 days' where id=${receipt}`
+ const row=await nextReport(db)
+ assert.equal(row.id,receipt)
+ assert.equal(row.uid,undefined)
+ assert.ok(reviewPage(row).includes("&lt;script&gt;"))
+ assert.ok(!reviewPage(row).includes("<script>"))
+ assert.equal(await decide(db,receipt,"unsafe"),true)
+ assert.equal(await decide(db,receipt,"no_violation"),false)
 })

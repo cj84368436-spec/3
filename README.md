@@ -1,4 +1,6 @@
-# 끄적 · Android 우선 / Supabase 단독 백엔드
+# 끄적 · 토스 미니앱 우선 / Supabase 단독 백엔드
+
+현재 개발 대상은 [앱인토스 WebView 사전 검증판](toss/README.md)이다. 아래는 기존 Android 프로젝트의 개발 이력이다.
 
 [출시 그림체와 프롬프트 출처](docs/IMAGE_PROMPT.md) · Sunburst low 고정, 2차 비교 스타일 재구성.
 

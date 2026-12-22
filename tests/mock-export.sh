@@ -3,6 +3,7 @@
 set -eu
 root=$(mktemp -d)
 cp -r app assets compat *.ts *.tsx app.json tsconfig.json package*.json "$root/"
+mv "$root/service.tsx" "$root/shop-real.tsx"
 cp tests/mock-service.js "$root/service.tsx"
 cd "$root"
 echo "Test tree $root"

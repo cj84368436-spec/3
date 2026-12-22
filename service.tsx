@@ -14,7 +14,7 @@ import { File, Paths } from "expo-file-system";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { randomUUID } from "expo-crypto";
 import { fetch } from "expo/fetch";
-import {recoverPurchases} from "./recovery";
+import {filmLabel, filmProducts, recoverPurchases} from "./recovery";
 import type { Purchase } from "expo-iap";
 export const mode = process.env.EXPO_PUBLIC_MODE;
 export const connected =
@@ -185,10 +185,6 @@ export function Login() {
     </View>
   );
 }
-const items = [
-  { id: "kkeujeok.film.12", n: 12, price: "1,500원" },
-  { id: "kkeujeok.film.30", n: 30, price: "3,300원" },
-];
 export function useFilmShop({
   account,
   refresh,
@@ -287,7 +283,7 @@ export function useFilmShop({
         await restore();
         const ps = await iap.fetchProducts({
           type: "in-app",
-          skus: items.map((x) => x.id),
+          skus: filmProducts.map((x) => x.id),
         });
         if (alive)
           set(
@@ -323,13 +319,11 @@ export function useFilmShop({
   return (
     <View style={{ gap: 12 }}>
       <Text>구매한 필름은 만료되지 않아요.</Text>
-      {items.map((x) => (
+      {filmProducts.map((x) => (
         <Action
           key={x.id}
           disabled={!enabled || !prices[x.id] || busy}
-          label={
-            "필름 " + x.n + "장 · " + (prices[x.id] || "예정가 " + x.price)
-          }
+          label={filmLabel(x, prices[x.id])}
           onPress={() => buy(x.id)}
         />
       ))}

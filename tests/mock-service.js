@@ -1,7 +1,7 @@
 // Used as service.tsx only in an isolated web test copy. No live SDK, uploads or payments.
 export const mode="play-test",connected=true,deletionConfig=null;
 export const auth={onAuthStateChange(fn){fn("INITIAL_SESSION",{user:{id:"tester"}})}};
-export const useFilmShop=()=>({});
+export {useFilmShop} from "./shop-real";
 export const Login=()=>null;
 export const newId=()=>"01234567-0123-4123-8123-0123456789ab";
 export function picture(name){

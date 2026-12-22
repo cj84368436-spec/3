@@ -44,6 +44,7 @@ before(async () => {
   await db.unsafe(readFileSync("migrations/005_single_use_maintenance.sql", "utf8"));
   await db.unsafe(readFileSync("migrations/006_account_and_recovery.sql", "utf8"));
   await db.unsafe(readFileSync("migrations/007_report_review.sql", "utf8"));
+  await db.unsafe(readFileSync("migrations/008_film_products.sql", "utf8"));
 });
 after(async () => {
   await db.end();
@@ -187,7 +188,7 @@ function fixture(id) {
     purchaseStateContext: { purchaseState: "PURCHASED" },
     productLineItem: [
       {
-        productId: "kkeujeok.film.12",
+        productId: "kkeujeok.film.10",
         productOfferDetails: {
           quantity: 1,
           consumptionState: "CONSUMPTION_STATE_YET_TO_BE_CONSUMED",
@@ -212,7 +213,7 @@ test("Play duplicate credit, cross account replay, void replay and debt preventi
     verify(db, play, a.id, token),
   ]);
   assert.equal(consumeCount, 1);
-  assert.equal((await init(a)).balance, 13);
+  assert.equal((await init(a)).balance, 11);
   await assert.rejects(verify(db, play, b.id, token), { status: 403 });
   await reconcile(db, {
     voids: async () => ({ voidedPurchases: [{ purchaseToken: token }] }),
@@ -239,20 +240,20 @@ test("pending, cancelled, wrong environment, invalid SKU and preexisting refund"
   await assert.rejects(verify(db, play, a.id, uuid()));
   assert.equal((await init(a)).balance, 1);
 });
-test("30 credits before consume, recover after lost consume response", async () => {
+test("25 credits before consume, recover after lost consume response", async () => {
   const a = u(),
     token = uuid(),
     play = fixture((await init(a)).play_id);
-  play.p.productLineItem[0].productId = "kkeujeok.film.30";
+  play.p.productLineItem[0].productId = "kkeujeok.film.25";
   play.consume = async () => {
     throw Error("network");
   };
   await assert.rejects(verify(db, play, a.id, token));
-  assert.equal((await init(a)).balance, 31);
+  assert.equal((await init(a)).balance, 26);
   play.p.productLineItem[0].productOfferDetails.consumptionState =
     "CONSUMPTION_STATE_CONSUMED";
   await verify(db, play, a.id, token);
-  assert.equal((await init(a)).balance, 31);
+  assert.equal((await init(a)).balance, 26);
   assert.equal(
     (
       await db`select count(*) n from film.accounts a where balance<>(select coalesce(sum(delta),0) from film.ledger where uid=a.uid)`
@@ -381,7 +382,7 @@ test("edge: maintenance rejects stale tickets and atomically consumes one ticket
 
 import { clean as edgeClean } from "../supabase/functions/kkeujeok-api/core.mjs";
 import { erasePending, retrySales } from "../supabase/functions/kkeujeok-api/lifecycle.mjs";
-import { recoverPurchases, sendReceipt } from "../recovery.ts";
+import { filmLabel, filmProducts, recoverPurchases, sendReceipt } from "../recovery.ts";
 
 function postAs(user,fresh=true){
  const handler=createHandler({db,bucket,auth:()=>user,config:()=>({claim_pepper:pepper}),
@@ -450,10 +451,10 @@ test("unreceived result retained for six days, expired after seven and accepts l
 })
 test("lost Play callback recovered from inventory, duplicate token and pending do not double grant",async()=>{
  const a=u(),play=fixture((await init(a)).play_id)
- const p={productId:"kkeujeok.film.12",purchaseToken:uuid(),purchaseState:"purchased"}
+ const p={productId:"kkeujeok.film.10",purchaseToken:uuid(),purchaseState:"purchased"}
  const restore=()=>recoverPurchases(async()=>[p,p,{...p,purchaseState:"pending"},{...p,productId:"unknown"}],async item=>{await verify(db,play,a.id,item.purchaseToken)})
  assert.deepEqual(await restore(),{found:1,pending:true});await restore()
- assert.equal((await init(a)).balance,13)
+ assert.equal((await init(a)).balance,11)
 })
 test("failed consumption retries under concurrent maintenance, then concurrent refunds post once",async()=>{
  const a=u(),play=fixture((await init(a)).play_id),token=uuid()
@@ -462,7 +463,7 @@ test("failed consumption retries under concurrent maintenance, then concurrent r
  await assert.rejects(verify(db,play,a.id,token),/offline/)
  await db`update film.sales set consume_started=now()-interval '1 minute',next_retry=now()-interval '1 day' where token=${token}`
  await Promise.all([retrySales(db,play),retrySales(db,play)])
- assert.equal(calls,2);assert.equal((await init(a)).balance,13)
+ assert.equal(calls,2);assert.equal((await init(a)).balance,11)
  assert.equal((await db`select consumed from film.sales where token=${token}`)[0].consumed,true)
  play.p.productLineItem[0].productOfferDetails.refundableQuantity=0
  await Promise.all([verify(db,play,a.id,token),refund(db,token),refund(db,token)])
@@ -609,4 +610,64 @@ test("fresh Edge handler restores completed PNG or one refund after the original
    assert.equal((await db`select count(*)::int as n from film.ledger where event='release' and ref=${id}`)[0].n,outcome==="done"?0:1)
    assert.equal(calls,1)
  }
+})
+
+import { packs } from "./domain.mjs";
+test("shop labels, Play inventory and server catalog agree on the two active packs",async()=>{
+  assert.deepEqual(filmProducts.map(p=>[p.id,p.n,filmLabel(p)]),[
+    ["kkeujeok.film.10",10,"필름 10장 · 예정가 1,900원"],
+    ["kkeujeok.film.25",25,"필름 25장 · 예정가 3,900원"],
+  ])
+  assert.equal(filmLabel(filmProducts[1],"₩3,900"),"필름 25장 · ₩3,900")
+  assert.deepEqual([...packs],filmProducts.map(p=>[p.id,p.n]))
+  const restored=[]
+  const inventory=[10,12,25,30].map(n=>({purchaseState:"purchased",purchaseToken:uuid(),productId:"kkeujeok.film."+n}))
+  await recoverPurchases(async()=>inventory,async p=>restored.push(p.productId))
+  assert.deepEqual(restored,["kkeujeok.film.10","kkeujeok.film.25"])
+})
+for(const units of [10,25]){
+  test("Play film "+units+": verify, consume and reverse only the original credit",async()=>{
+    const user=u(),uid=user.id,token=uuid(),sku="kkeujeok.film."+units
+    const play=fixture((await init(user)).play_id)
+    const line=play.p.productLineItem[0]
+    line.productId=sku
+    line.productOfferDetails.quantity=2
+    await assert.rejects(verify(db,play,uid,token))
+    line.productOfferDetails.quantity=1
+    const consumed=[]
+    play.consume=async(id,t)=>{consumed.push([id,t])}
+    await Promise.all([1,2].map(()=>verify(db,play,uid,token)))
+    assert.deepEqual(consumed,[[sku,token]])
+    assert.equal((await init(user)).balance,1+units)
+    assert.equal((await db`select units from film.sales where token=${token}`)[0].units,units)
+    line.productId="kkeujeok.film."+(units===10?25:10)
+    await assert.rejects(verify(db,play,uid,token),{status:403})
+    line.productId=sku
+    const job=uuid()
+    await reserve(db,uid,job,quota)
+    await db`update film.jobs set state='running' where id=${job}`
+    await settle(db,job,true)
+    line.productOfferDetails.refundableQuantity=0
+    await Promise.all([verify(db,play,uid,token),refund(db,token),refund(db,token)])
+    assert.deepEqual((await db`select delta from film.ledger where ref=${token} order by id`).map(r=>r.delta),[units,-units])
+    assert.equal((await init(user)).balance,0)
+    await assert.rejects(db`insert into film.sales(token,uid,sku,units) values(${uuid()},${uid},${sku},${units===10?25:10})`,{code:"23514"})
+  })
+}
+test("retired SKUs cannot mint new film but existing purchases can finish and refund",async()=>{
+  for(const units of [12,30]){
+    const user=u(),uid=user.id,sku="kkeujeok.film."+units,token=uuid()
+    const play=fixture((await init(user)).play_id)
+    play.p.productLineItem[0].productId=sku
+    await assert.rejects(verify(db,play,uid,uuid()),{status:403})
+    assert.equal((await init(user)).balance,1)
+    await db`insert into film.sales(token,uid,sku,units) values(${token},${uid},${sku},${units})`
+    await db`insert into film.ledger(uid,event,ref,delta) values(${uid},'play',${token},${units})`
+    await db`update film.accounts set balance=balance+${units} where uid=${uid}`
+    await verify(db,play,uid,token)
+    assert.equal((await db`select consumed from film.sales where token=${token}`)[0].consumed,true)
+    assert.equal((await init(user)).balance,1+units)
+    await refund(db,token);await refund(db,token)
+    assert.equal((await init(user)).balance,1)
+  }
 })

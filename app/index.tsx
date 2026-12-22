@@ -1,4 +1,5 @@
 import {Month} from "../calendar"
+import {DrawingGirl} from "../drawing-girl"
 import {DeleteAccount,Privacy,Report,transfer} from "../safety"
 import {sendReceipt} from "../recovery"
 import {
@@ -25,7 +26,6 @@ import {
   Pressable,
   Platform,
   KeyboardAvoidingView,
-  Animated,
   Linking,
   useWindowDimensions,
 } from "react-native";
@@ -186,7 +186,6 @@ function Diary({
     [perm, request] = useCameraPermissions();
   const { height, width } = useWindowDimensions(),
     small = height < 720;
-  const motion = useRef(new Animated.Value(0)).current;
   function go(p: Page) {
     msg("");
     setPage(p);privacy(false);remove("");
@@ -395,20 +394,7 @@ function Diary({
     }
   }
   useEffect(() => {
-    if (page !== "busy") return;
-    const anim = Animated.loop(
-      Animated.sequence(
-        [1, 0].map((toValue) =>
-          Animated.timing(motion, {
-            toValue,
-            duration: 350,
-            useNativeDriver: Platform.OS !== "web",
-          }),
-        ),
-      ),
-    );
-    anim.start();
-    if (connected) return () => anim.stop();
+    if (page !== "busy" || connected) return;
     const timer = setTimeout(
       () => {
         write("");
@@ -416,10 +402,7 @@ function Diary({
       },
       Math.max(0, data.pending - Date.now()),
     );
-    return () => {
-      clearTimeout(timer);
-      anim.stop();
-    };
+    return () => clearTimeout(timer);
   }, [page, data.pending]);
   async function enable() {
     try {
@@ -795,22 +778,12 @@ function Diary({
             <Button label="취소 · 다시 찍기" go={back} />
           </ScrollView>
         ) : page === "busy" ? (
-          <View style={[panel, center]}>
-            <Animated.View
-              style={{
-                transform: [
-                  {
-                    translateX: motion.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [-16, 16],
-                    }),
-                  },
-                ],
-              }}
-            >
-              <Icon name="pen" size={52} />
-            </Animated.View>
-            <Text style={bold}>끄적끄적 그리고 있어요</Text>
+          <View style={[panel, center, { gap: 8 }]}>
+            <DrawingGirl />
+            <Text accessibilityRole="header" style={[bold, { textAlign: "center" }]}>끄적끄적 그리고 있어요</Text>
+            <Text style={[note, { padding: 0, fontSize: 14, lineHeight: 20 }]}>
+              완성되면 자동으로 보여드려요.
+            </Text>
             {connected && !!message && (
               <Button label="촬영 화면으로" go={() => go("camera")} />
             )}
@@ -1074,3 +1047,4 @@ const note = {
   textAlign: "center",
 } as const;
 const panel = { flexGrow: 1, padding: 18, gap: 12 } as const;
+

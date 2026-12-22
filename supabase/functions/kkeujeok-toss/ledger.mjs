@@ -1,5 +1,5 @@
-import { createHmac } from "node:crypto";
 import { check, packs } from "../kkeujeok-api/domain.mjs";
+import { consumeLoginProof, fingerprint, limitVerifiedUser, loginLimits, welcomeEnabled } from "./security.mjs";
 
 // Identity comes only from login-me, never from the WebView.
 export async function sync(
@@ -8,6 +8,7 @@ export async function sync(
   secret,
   skus,
   { authorizationCode, referrer, orderId },
+  {limits=loginLimits,welcomeMode="free"}={},
 ) {
   check(
     secret?.length >= 32 &&
@@ -17,6 +18,11 @@ export async function sync(
       authorizationCode.length <= 2048,
     403,
   );
+  const free = welcomeEnabled(welcomeMode);
+  if(orderId!==undefined)check(typeof orderId==="string" && orderId.length>0 && orderId.length<=256,400);
+  // Burn each code before exchanging it, even on ambiguous provider failure.
+  // A legitimate retrial must obtain a new code. Origin is not authentication.
+  await consumeLoginProof(db,secret,authorizationCode,limits);
   const { accessToken } = await request("user/oauth2/generate-token", {
     authorizationCode,
     referrer,
@@ -26,11 +32,9 @@ export async function sync(
     Authorization: "Bearer " + accessToken,
   });
   check(Number.isSafeInteger(userKey) && userKey > 0, 401);
-  const digest = (value) =>
-    createHmac("sha256", secret)
-      .update("toss-sandbox:" + value)
-      .digest("hex");
+  const digest = (value) => fingerprint(secret,value);
   const hash = digest("user:" + userKey);
+  await limitVerifiedUser(db,hash,limits);
   const uid = hash
     .slice(0, 32)
     .replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, "$1-$2-$3-$4-$5");
@@ -67,9 +71,11 @@ export async function sync(
       if (rows.length)
         await t`update film.accounts set balance=balance+${delta} where uid=${uid}`;
     }
-    const claim =
-      await t`insert into film.free_claims values(${hash},${uid}) on conflict do nothing returning uid`;
-    if (claim.length) await post("welcome", uid, 1);
+    if(free){
+      const claim =
+        await t`insert into film.free_claims values(${hash},${uid}) on conflict do nothing returning uid`;
+      if (claim.length) await post("welcome", uid, 1);
+    }
     if (order) {
       await t`select pg_advisory_xact_lock(hashtextextended(${ref},0))`;
       const rows =
@@ -79,6 +85,8 @@ export async function sync(
         403,
       );
       const sale = rows.find((r) => r.event === "toss-buy");
+      // Both paid and refunded responses must agree with the immutable sold quantity.
+      check(!sale || sale.delta===amount,403);
       if (order.status === "REFUNDED")
         await post("toss-refund", ref, -(sale?.delta ?? 0));
       else {

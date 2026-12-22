@@ -30,6 +30,7 @@ npm run mtls
 - 토스 발급 인증서와 개인 키는 Supabase 테스트 프로젝트의 Secrets에만 TOSS_CERT, TOSS_KEY로 설정한다. TOSS_HMAC_SECRET은 충분한 난수로 생성한 32바이트 이상 별도 값이다. TOSS_ENV는 sandbox, TOSS_SKU_10과 TOSS_SKU_25는 콘솔이 발급한 서로 다른 소모성 SKU를 사용한다. 첫 1장 무료, 필름 10장 약 1,900원, 25장 약 3,900원으로 설정하고 실제 스토어 표시가를 확인한다.
 - 앱 이름은 임시로 kkeujeok을 사용했다. 콘솔 이름이 다르면 config, 공유 스킴과 함수 CORS를 함께 수정한다. 현재 함수는 private-apps.tossmini.com의 해당 앱과 SANDBOX 입력만 허용한다. 브라우저 모의 인가 코드는 실서버로 보내지 않는다. VITE_TOSS_TEST_ENDPOINT는 이번 번들에 지정하지 않았다.
 - 실제 연동 전에는 [로그인](https://developers-apps-in-toss.toss.im/api/toss-login)의 인가 코드 교환 결과를 기준으로 세션과 기존 생성 작업의 권한을 연결해야 한다. Supabase JWT가 없는 최초 교환에는 별도 게이트웨이 인증 정책과 요청 제한이 필요하다. Origin이나 referrer만으로 사용자를 인증하지 않는다. QR 환경의 DEFAULT 인가 코드는 현재 차단한다. 계정 연결 해제 콜백과 기기 데이터 정리, 탈퇴, 사진 국외 이전 동의와 AI 신고를 연결한 뒤 실제 생성을 검토한다.
+- 보안 패치는 `server/migrations/009_toss_security.sql`을 먼저 적용한 격리된 테스트 DB에서만 배포한다. `TOSS_TEST_ENABLED=approved`와 유효한 인증서/키, 별도 HMAC 비밀값 및 실제 테스트 SKU가 모두 필요하다. 최초 코드 교환에는 JWT 대신 실제 공급자의 일회용 인가 코드 검증, DB 기반 재사용 방지와 호출 한도를 적용한다. 성공한 로그인 코드를 재사용하지 말고 재시도 시 새 코드를 요청한다. `TOSS_WELCOME_MODE=free`는 기존 1장 무료 정책이며 `disabled`는 신규 웰컴 필름 지급을 잠근다. 광고 완료 클라이언트 이벤트로는 지급하지 않는다.
 - [주문 조회](https://developers-apps-in-toss.toss.im/api/iap) 모의 테스트는 구매자 일치, 상품 및 상태 확인, 중복 지급과 환불 방지를 포함한다. 앱의 지급 콜백과 서버는 아직 분리돼 있다. 실연동 시 서버 승인 후 지급 완료를 알리고 미지급 주문 복구, 환불 재조회, 구매 내역과 기기 변경 후 잔액을 확인해야 한다.
 
 ## 비게임 사전 점검
@@ -37,3 +38,5 @@ npm run mtls
 [비게임 출시 가이드](https://developers-apps-in-toss.toss.im/checklist/app-nongame)에 맞춰 공통 내비게이션, 라이트 모드, TDS 버튼, 사용자 동작 후 로그인과 권한 요청, 카메라 거부 시 앨범 대체, 안전영역, intoss 공유 링크를 준비했다. 첫 화면에 강제 로그인이나 결제창을 띄우지 않는다. WebView SDK 3.13.0 DevTools에서 카메라, 앨범, 로그인, 결제 성공과 취소, 뒤로가기, 홈, 계정 구분을 시험했다. 애니메이션 네 프레임, 새로고침 복구, 일기 저장·수정·삭제, 달력, PNG 다운로드와 공유 미지원 안내도 확인했다.
 
 실제 토스 앱의 공통 메뉴와 종료, 카메라 회전, 권한, 파일 저장·공유, 키보드와 양대 OS 안전영역, 접근성, 초기 로딩 성능은 실기기 확인이 필요하다. Vite의 JS 청크 크기 경고가 있다. 서비스 약관과 개인정보처리방침, 연결 해제와 주문 정산까지 확인하기 전에는 심사를 신청하지 않는다. [SDK 3.x QR 결제는 실과금](https://developers-apps-in-toss.toss.im/documentation/common/monetization/iap/in-app-purchase)될 수 있어 이번 단계에서 제외했다.
+
+보안 점검 및 다음 배포 조건은 [SECURITY-QA.md](SECURITY-QA.md)를 참고한다.

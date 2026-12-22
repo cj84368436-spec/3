@@ -231,7 +231,7 @@ function App() {
       save({ ...d, film: d.film + pack.n, orders: [...d.orders, id] })
     );
   }
-  const show = balance ?? data.film;
+  const show = Math.max(0,balance ?? data.film);
   const diary = () => {
     preview("");
     go("diary");
@@ -466,6 +466,9 @@ function App() {
             사진 한 장을 그림일기로 남겨요.
             <br />첫 필름 1장은 무료예요. 구매한 필름은 만료되지 않아요.
           </p>
+          {balance!==undefined && balance<0 && (
+            <p role="status">환불 후 사용분 {-balance}장 정산이 남아 있어요. 다음 구매 시 이 수량이 먼저 차감돼요.</p>
+          )}
           <small>
             {demo
               ? "모의 결제 전용 · 실제 청구 없음"

@@ -72,6 +72,7 @@ export function validPng(b) {
   return w>0 && h>0 && w*h<=32000000;
 }
 export async function clean(db, bucket) {
+  let failures=0;
   await db`select film.recover_stale_jobs()`;
   await expireData(db);
   const rows=await db`select * from film.jobs where
@@ -82,8 +83,9 @@ export async function clean(db, bucket) {
     try{await unwrap(bucket.remove(both?[original(j),result(j)]:[original(j)]));
     await db`update film.jobs set original_removed=true,
       result_removed=case when ${both} then true else result_removed end
-      where id=${j.id}`;}catch{console.error("storage cleanup deferred")}
+      where id=${j.id}`;}catch{failures++;console.error("storage cleanup deferred")}
   }
+  return failures;
 }
 // Each job may start the billed provider call only once. A killed worker is never retried.
 export async function runJob(db,bucket,j,generate) {
@@ -147,13 +149,24 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
           where singleton and cron_secret=${secret} and cron_expires>clock_timestamp()
           returning singleton`;
         check(tickets.length===1,401);
-        await clean(db,bucket);
-        await erasePending(db,removeUser);
-        if(play) {
-          await retrySales(db,play);
-          await reconcile(db,play);
+        await db`update film.maintenance_health set last_attempt=now() where singleton`;
+        let failures=0;
+        try {
+          failures+=await clean(db,bucket);
+          failures+=await erasePending(db,removeUser);
+          if(play) {
+            failures+=await retrySales(db,play);
+            await reconcile(db,play);
+          }
+        } catch {
+          failures++;
         }
-        return json({ok:true});
+        await db`update film.maintenance_health set
+          last_success=case when ${failures}=0 then now() else last_success end,
+          last_failures=${failures},
+          consecutive_failures=case when ${failures}=0 then 0 else consecutive_failures+1 end
+          where singleton`;
+        return json({ok:failures===0},failures===0?200:503);
       }
       const jwt=req.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
       check(jwt,401);

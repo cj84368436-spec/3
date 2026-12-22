@@ -2,3 +2,9 @@
 # Maintenance calls use a separate DB-generated secret and cannot access user routes.
 [functions.kkeujeok-api]
 verify_jwt = false
+
+# Initial sandbox code exchange has no Supabase JWT. The handler requires a
+# fresh provider-issued code, provider identity verification, and explicit opt-in.
+# Do not deploy this function to production; the handler rejects DEFAULT.
+[functions.kkeujeok-toss]
+verify_jwt = false

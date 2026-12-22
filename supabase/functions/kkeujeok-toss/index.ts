@@ -1,6 +1,7 @@
 import postgres from "npm:postgres@4.3.0";
 import { client, partner } from "./mtls.ts";
 import { sync } from "./ledger.mjs";
+import {readLoginRequest} from "./security.mjs";
 const env = Deno.env.toObject();
 const db = postgres(env.SUPABASE_DB_URL, {
   prepare: false,
@@ -27,28 +28,33 @@ Deno.serve(async (req) => {
     return new Response(null, { headers, status: 204 });
   if (
     env.TOSS_ENV !== "sandbox" ||
+    env.TOSS_TEST_ENABLED !== "approved" ||
+    !env.TOSS_CERT || !env.TOSS_KEY || (env.TOSS_HMAC_SECRET?.length??0)<32 ||
+    !["free","disabled"].includes(env.TOSS_WELCOME_MODE??"free") ||
     !env.TOSS_SKU_10 ||
     !env.TOSS_SKU_25 ||
     skus.size !== 2
   )
     return new Response(null, { headers, status: 503 });
   if (
-    req.method !== "POST" ||
-    req.headers.get("content-type") !== "application/json" ||
-    !/^\d{1,4}$/.test(req.headers.get("content-length") ?? "")
+    req.method !== "POST"
   )
     return new Response(null, { headers, status: 400 });
   try {
+    const proof=await readLoginRequest(req);
     http ??= client(env.TOSS_CERT, env.TOSS_KEY);
     const result = await sync(
       db,
       partner(http),
       env.TOSS_HMAC_SECRET,
       skus,
-      await req.json(),
+      proof,
+      {welcomeMode:env.TOSS_WELCOME_MODE??"free"},
     );
     return Response.json(result, { headers });
-  } catch {
-    return new Response(null, { headers, status: 403 });
+  } catch (error) {
+    const status=(error as {status?:number})?.status;
+    const code=[400,401,403,408,409,413,429,503].includes(status??0)?status!:503;
+    return new Response(null, { headers, status: code });
   }
 });

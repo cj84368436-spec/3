@@ -1,5 +1,10 @@
 import { createHmac } from "node:crypto";
 export const packs = new Map([
+  ["kkeujeok.film.10", 10],
+  ["kkeujeok.film.25", 25],
+]);
+// Only already credited legacy tokens can resume consumption.
+const historical = new Map([
   ["kkeujeok.film.12", 12],
   ["kkeujeok.film.30", 30],
 ]);
@@ -103,19 +108,14 @@ export async function verify(db, play, uid, token) {
   }
   const line = p.productLineItem?.[0],
     sku = line?.productId,
-    units = packs.get(sku),
+    units = packs.get(sku) ?? historical.get(sku),
     offer = line?.productOfferDetails;
-  if(state==="PURCHASED"&&units&&offer?.quantity===1&&offer.refundableQuantity===0){
+  check(state === "PURCHASED" && p.productLineItem?.length === 1 &&
+    units && offer?.quantity === 1);
+  if(offer.refundableQuantity===0){
     await refund(db,token);
     return "cancelled";
   }
-  check(
-    state === "PURCHASED" &&
-      p.productLineItem.length === 1 &&
-      units &&
-      offer?.quantity === 1 &&
-      offer.refundableQuantity !== 0,
-  );
   const consumed = offer.consumptionState === "CONSUMPTION_STATE_CONSUMED";
   const needed = await db.begin(async (t) => {
     await t`select pg_advisory_xact_lock(hashtextextended(${token},0))`;
@@ -123,9 +123,10 @@ export async function verify(db, play, uid, token) {
       await t`select * from film.sales where token=${token} for update`;
     check(!(await t`select 1 from film.voids where token=${token}`).length);
     if (old) {
-      check(old.uid === uid && old.sku === sku && !old.refunded, 403);
+      check(old.uid === uid && old.sku === sku && old.units === units && !old.refunded, 403);
       return !old.consumed;
     }
+    check(packs.has(sku), 403);
     const [active]=await t`select 1 from film.accounts where uid=${uid} and deletion_requested is null for update`;
     check(active,403);
     check(offer.consumptionState === "CONSUMPTION_STATE_YET_TO_BE_CONSUMED");

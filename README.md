@@ -1,5 +1,7 @@
 # 끄적 · Android 우선 / Supabase 단독 백엔드
 
+[출시 그림체와 프롬프트 출처](docs/IMAGE_PROMPT.md) · Sunburst low 고정, 2차 비교 스타일 재구성.
+
 5차 [달력·신고 검토·보안·APK 검증](docs/QA5.md)과 [이미지 모델 비교 계획](docs/MODEL_TEST.md)을 참조한다.
 
 4차 작업은 [검증 기록과 확인 경로](docs/QA4.md), [개인정보처리방침 및 사진 국외 이전 초안](docs/PRIVACY.md)을 참조한다.

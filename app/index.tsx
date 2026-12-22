@@ -1,4 +1,5 @@
 import {Month} from "../calendar"
+import {DrawingGirl} from "../drawing-girl"
 import {DeleteAccount,Privacy,Report,transfer} from "../safety"
 import {sendReceipt} from "../recovery"
 import {
@@ -25,7 +26,6 @@ import {
   Pressable,
   Platform,
   KeyboardAvoidingView,
-  Animated,
   Linking,
   useWindowDimensions,
 } from "react-native";
@@ -186,7 +186,6 @@ function Diary({
     [perm, request] = useCameraPermissions();
   const { height, width } = useWindowDimensions(),
     small = height < 720;
-  const motion = useRef(new Animated.Value(0)).current;
   function go(p: Page) {
     msg("");
     setPage(p);privacy(false);remove("");
@@ -200,14 +199,17 @@ function Diary({
   const [showPrivacy,privacy]=useState(false),[deleteEmail,remove]=useState("");
   const receiptBusy=useRef(false)
   const shop = useFilmShop({ account, refresh });
+  const refreshVersion=useRef(0);
   async function refresh() {
+    const version=++refreshVersion.current;
     if (!uid) return;
     try {
       const me: Account = await api("/me",undefined,uid);
+      if(version!==refreshVersion.current)return;
       update(me);
       return me;
     } catch {
-      msg("서버 연결을 확인해 주세요. 필름에서 다시 확인할 수 있어요.");
+      if(version===refreshVersion.current)msg("서버 연결을 확인해 주세요. 필름에서 다시 확인할 수 있어요.");
     }
   }
   useEffect(()=>{
@@ -303,15 +305,17 @@ function Diary({
     if (!account.ai) return msg("이미지 변환이 잠겨 있어요.");
     if (!consent) return agree(true);
     sending.current = true;
-    const job = newId();
+    let recorded=false;
     try {
+      const job = newId();
       await Storage.setItem(key, JSON.stringify({ ...data, job }));
+      recorded=true;
       const source = photo;
       set({ ...data, job });
       go("busy");
       await submit(source, job);
     } catch {
-      msg("전송 상태를 확인하고 있어요.");
+      msg(recorded?"전송 상태를 확인하고 있어요.":"작업을 저장하지 못했어요. 저장 공간을 확인해 주세요.");
     } finally {
       sending.current = false;
     }
@@ -324,7 +328,7 @@ function Diary({
     write(e.memo);
     chooseSheet(e.style || "plain");
     chooseWeather(e.weather || "");
-    await commit(
+    return commit(
       {
         ...data,
         pending: 0,
@@ -341,6 +345,17 @@ function Diary({
     let active = true,
       timer: ReturnType<typeof setTimeout>;
     const job = data.job;
+    // An HTTP timeout cannot establish whether the server charged or refunded a job.
+    // Keep its ID until both the terminal state and local write are confirmed.
+    const slow = setTimeout(() => {
+      if(active)msg("평소보다 오래 걸리고 있어요. 촬영 화면으로 나가도 필름에서 다시 확인할 수 있어요.");
+    }, 4*60*1000);
+    async function leave(message:string) {
+      if(!await commit({...data,job:undefined},"camera"))return false;
+      refresh();
+      if(message)msg(message);
+      return true;
+    }
     async function poll() {
       if (!active) return;
       if (!sending.current) {
@@ -352,24 +367,19 @@ function Diary({
             const file = picture(name);
             file.write(result);
             if (file.size !== result.length) throw Error("file");
-            await finish(name);
-          } else if (result.state === "failed" || result.state === "ack" || result.state === "expired") {
-            await commit({ ...data, job: undefined }, "camera");
-            refresh();
-            if(result.state==="expired")msg("7일 보관 기간이 지나 서버 그림이 삭제됐어요.")
-            if (result.state === "failed")
-              msg("변환하지 못해 필름을 돌려드렸어요.");
-            return;
+            if(await finish(name))return;
+          } else if (["failed","ack","expired"].includes(result.state)) {
+            const notice=result.state==="failed"?"변환하지 못해 필름을 돌려드렸어요.":
+              result.state==="expired"?"7일 보관 기간이 지나 서버 그림을 받을 수 없어요.":"";
+            if(await leave(notice))return;
           }
         } catch (e) {
           if (!active) return;
           if ((e as Error).message === "404") {
-            await commit({ ...data, job: undefined }, "camera");
-            refresh();
-            msg("접수된 작업이 없어요. 잔액과 연결을 확인해 주세요.");
-            return;
+            if(await leave("접수된 작업이 없어요. 잔액과 연결을 확인해 주세요."))return;
+          } else {
+            msg("연결과 저장 공간을 확인해 주세요. 자동으로 다시 확인할게요.");
           }
-          msg("연결과 저장 공간을 확인해 주세요. 자동으로 다시 확인할게요.");
         }
       }
       if (active) timer = setTimeout(poll, 3000);
@@ -378,6 +388,7 @@ function Diary({
     return () => {
       active = false;
       clearTimeout(timer);
+      clearTimeout(slow);
     };
   }, [page, data.job]);
   async function commit(d: Data, p: Page) {
@@ -395,20 +406,7 @@ function Diary({
     }
   }
   useEffect(() => {
-    if (page !== "busy") return;
-    const anim = Animated.loop(
-      Animated.sequence(
-        [1, 0].map((toValue) =>
-          Animated.timing(motion, {
-            toValue,
-            duration: 350,
-            useNativeDriver: Platform.OS !== "web",
-          }),
-        ),
-      ),
-    );
-    anim.start();
-    if (connected) return () => anim.stop();
+    if (page !== "busy" || connected) return;
     const timer = setTimeout(
       () => {
         write("");
@@ -416,10 +414,7 @@ function Diary({
       },
       Math.max(0, data.pending - Date.now()),
     );
-    return () => {
-      clearTimeout(timer);
-      anim.stop();
-    };
+    return () => clearTimeout(timer);
   }, [page, data.pending]);
   async function enable() {
     try {
@@ -795,22 +790,12 @@ function Diary({
             <Button label="취소 · 다시 찍기" go={back} />
           </ScrollView>
         ) : page === "busy" ? (
-          <View style={[panel, center]}>
-            <Animated.View
-              style={{
-                transform: [
-                  {
-                    translateX: motion.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [-16, 16],
-                    }),
-                  },
-                ],
-              }}
-            >
-              <Icon name="pen" size={52} />
-            </Animated.View>
-            <Text style={bold}>끄적끄적 그리고 있어요</Text>
+          <ScrollView contentContainerStyle={[panel, center, { gap: 8 }]}>
+            <DrawingGirl />
+            <Text accessibilityRole="header" style={[bold, { textAlign: "center" }]}>끄적끄적 그리고 있어요</Text>
+            <Text style={[note, { padding: 0, fontSize: 14, lineHeight: 20 }]}>
+              완성되면 자동으로 보여드려요.
+            </Text>
             {connected && !!message && (
               <Button label="촬영 화면으로" go={() => go("camera")} />
             )}
@@ -820,7 +805,7 @@ function Diary({
                 go={() => commit({ ...data, pending: 0 }, "camera")}
               />
             )}
-          </View>
+          </ScrollView>
         ) : page === "result" || detail ? (
           <ScrollView
             keyboardShouldPersistTaps="handled"

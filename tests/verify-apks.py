@@ -1,4 +1,4 @@
-"""Usage: ANDROID_HOME=... python tests/verify-apks.py arm64.apk x86_64.apk"""
+"""Usage: ANDROID_HOME=... python tests/verify-apks.py arm64.apk x86_64.apk [--demo]"""
 import hashlib, os, re, struct, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
@@ -6,6 +6,29 @@ sdk=Path(os.environ['ANDROID_HOME'])
 tools=sdk/'build-tools'/'36.0.0'
 required={'libreactnative.so','libhermes.so','libfbjni.so','libjsi.so',
           'libc++_shared.so','libappmodules.so','libexpo-modules-core.so'}
+def hermes_strings(js):
+    # Hermes bytecode v96 packs unrelated strings contiguously (sometimes overlapping).
+    # Check the declared string lengths, not arbitrary runs of ASCII in the binary.
+    if struct.unpack_from('<I',js,8)[0]!=96:
+        raise ValueError('Update the Hermes string table reader for this bytecode version')
+    functions,kinds,ids,count,overflow,length=struct.unpack_from('<6I',js,40)
+    table=128+16*functions+4*(kinds+ids)
+    long_table=table+4*count
+    start=long_table+8*overflow
+    assert start+length<=len(js)
+    for i in range(count):
+        entry=struct.unpack_from('<I',js,table+4*i)[0]
+        wide=entry&1
+        offset=(entry>>1)&0x7fffff
+        n=entry>>24
+        if n==255:
+            assert offset<overflow
+            offset,n=struct.unpack_from('<II',js,long_table+8*offset)
+        size=n*(1+wide)
+        assert offset+size<=length
+        raw=js[start+offset:start+offset+size]
+        yield raw.decode('utf-16-le' if wide else 'latin1',errors='replace')
+
 def check(path,abi,machine,triple):
     ndk=next((sdk/'ndk').glob(f'*/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/{triple}/24'))
     system={f.name for f in ndk.glob('*.so')}
@@ -36,9 +59,22 @@ def check(path,abi,machine,triple):
             assert not needed-names-system,(name,needed-names-system)
             print(name,'ELF LOAD min',min(h[-1] for h in loads))
         js=z.read('assets/index.android.bundle')
-        assert b'eifblvimushksrvfhhdi.supabase.co' in js and b'sb_publishable_' in js
-        # The Supabase SDK contains the literal key-type prefix in its JWT guard.
-        assert not re.search(rb'(?:sb_secret_|sk-proj-)[A-Za-z0-9_-]{24,}',js)
+        sheet=Path(__file__).resolve().parents[1]/'assets/drawing-girl.jpg'
+        # Release builds shorten drawable filenames. Resolve the resource table first.
+        table=subprocess.check_output([tools/'aapt2','dump','resources',path],text=True)
+        image=re.search(r'drawable/assets_drawinggirl\s+\(mdpi\) \(file\) (\S+)',table)
+        assert image and z.read(image[1])==sheet.read_bytes()
+        assert b'fixturePNG' not in js
+        assert b'drawing-girl' in js
+        strings=list(hermes_strings(js))
+        assert 'sb_secret_' in strings and 'sb_publishable_' in strings
+        public=[s for s in strings if re.fullmatch(r'sb_publishable_[a-zA-Z0-9_-]{30,}',s)]
+        if '--demo' in sys.argv:
+            assert not public
+        else:
+            assert b'eifblvimushksrvfhhdi.supabase.co' in js and len(public)==1
+        assert not any(re.search(r'(?:sb_secret_|sk-proj-)[A-Za-z0-9_-]{24,}',s) for s in strings)
+        print('Verified drawing asset, mode', 'demo' if '--demo' in sys.argv else 'play-test')
         print('ELF64 libraries',len(files),'unresolved DT_NEEDED 0, sha256',hashlib.sha256(path.read_bytes()).hexdigest())
         return cert,names,hashlib.sha256(js).hexdigest()
 

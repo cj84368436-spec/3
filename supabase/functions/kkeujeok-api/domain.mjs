@@ -31,9 +31,9 @@ export function account(db, user, pepper) {
         await t`insert into film.free_claims values(${hash},${uid}) on conflict do nothing returning uid`;
       if (claim.length) await post(t, uid, "welcome", uid, 1);
     }
-    return (
-      await t`select balance,play_id from film.accounts where uid=${uid}`
-    )[0];
+    const [current]=await t`select balance,play_id from film.accounts where uid=${uid} and deletion_requested is null`;
+    check(current,403);
+    return current;
   });
 }
 export function reserve(db, uid, id, limits) {
@@ -45,11 +45,14 @@ export function reserve(db, uid, id, limits) {
       return false;
     }
     const [a] =
-      await t`select balance from film.accounts where uid=${uid} for update`;
-    check(a.balance > 0, 402);
+      await t`select balance from film.accounts where uid=${uid} and deletion_requested is null for update`;
+    check(a?.balance > 0, 402);
     const [q] =
       await t`select count(*) filter(where uid=${uid} and created>now()-interval '24 hours') as n,
- coalesce(sum(ceiling) filter(where created>now()-interval '24 hours'),0) as day,coalesce(sum(ceiling),0) as month from film.jobs where created>now()-interval '31 days'`;
+ coalesce(sum(ceiling) filter(where created>now()-interval '24 hours'),0) as day,coalesce(sum(ceiling),0) as month from (
+   select uid,created,ceiling from film.jobs union all
+   select null::uuid,created,ceiling from film.erased_costs
+ ) costs where created>now()-interval '31 days'`;
     const { unit, day, month, perUser } = limits;
     check(
       [unit, day, month, perUser].every(
@@ -88,7 +91,7 @@ export async function verify(db, play, uid, token) {
   const p = await play.get(token);
   const [a] = await db`select play_id from film.accounts where uid=${uid}`;
   check(
-    a?.play_id === p.obfuscatedExternalAccountId &&
+    !!a?.play_id && a.play_id === p.obfuscatedExternalAccountId &&
       !!p.testPurchaseContext === play.test,
     403,
   );
@@ -102,6 +105,10 @@ export async function verify(db, play, uid, token) {
     sku = line?.productId,
     units = packs.get(sku),
     offer = line?.productOfferDetails;
+  if(state==="PURCHASED"&&units&&offer?.quantity===1&&offer.refundableQuantity===0){
+    await refund(db,token);
+    return "cancelled";
+  }
   check(
     state === "PURCHASED" &&
       p.productLineItem.length === 1 &&
@@ -119,6 +126,8 @@ export async function verify(db, play, uid, token) {
       check(old.uid === uid && old.sku === sku && !old.refunded, 403);
       return !old.consumed;
     }
+    const [active]=await t`select 1 from film.accounts where uid=${uid} and deletion_requested is null for update`;
+    check(active,403);
     check(offer.consumptionState === "CONSUMPTION_STATE_YET_TO_BE_CONSUMED");
     await t`insert into film.sales(token,uid,sku,units) values(${token},${uid},${sku},${units})`;
     await post(t, uid, "play", token, units);
@@ -141,7 +150,7 @@ export function refund(db, token) {
     await t`select pg_advisory_xact_lock(hashtextextended(${token},0))`;
     await t`insert into film.voids values(${token}) on conflict do nothing`;
     const [s] =
-      await t`update film.sales set refunded=true where token=${token} and not refunded returning *`;
+      await t`update film.sales set refunded=true,refunded_at=now() where token=${token} and not refunded returning *`;
     if (s) await post(t, s.uid, "refund", token, -s.units);
   });
 }

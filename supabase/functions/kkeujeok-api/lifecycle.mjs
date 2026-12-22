@@ -1,0 +1,66 @@
+import {verify} from './domain.mjs'
+
+// Deletion is durable before returning 202. A concurrent reservation takes the same account lock.
+export async function requestDeletion(db,uid) {
+ await db.begin(async t=>{
+   await t`insert into film.accounts(uid,deletion_requested) values(${uid},now())
+     on conflict(uid) do update set deletion_requested=coalesce(film.accounts.deletion_requested,now())`
+   await t`update film.jobs set state='expired' where uid=${uid} and state='done'`
+ })
+}
+
+export async function erasePending(db,removeUser) {
+ if(!removeUser)return
+ const users=await db`update film.accounts set delete_attempt=now() where uid in (
+  select uid from film.accounts a where deletion_requested is not null and erased_at is null
+  and (delete_attempt is null or delete_attempt<now()-interval '2 minutes')
+  and not exists (select from film.jobs j where j.uid=a.uid
+    and (j.state in ('upload','running','queued') or not j.original_removed or not j.result_removed))
+  order by delete_attempt nulls first limit 5 for update skip locked) returning uid`
+ for(const {uid} of users){
+  try{
+   await removeUser(uid) // missing Auth user is success on retry
+   await db.begin(async t=>{
+     await t`select uid from film.accounts where uid=${uid} for update`
+     await t`insert into film.erased_costs select created,ceiling from film.jobs
+       where uid=${uid} and created>now()-interval '31 days'`
+     await t`delete from film.jobs where uid=${uid}`
+     await t`delete from film.ledger where uid=${uid} and event not in ('play','refund')`
+     await t`insert into film.ledger(uid,event,ref,delta)
+       select uid,'closed',uid::text,-sum(delta) from film.ledger where uid=${uid}
+       group by uid having sum(delta)<>0 on conflict do nothing`
+     await t`update film.accounts set erased_at=now(),play_id=case when exists
+       (select from film.sales where uid=${uid} and not consumed and not refunded) then play_id else null end,
+       balance=0 where uid=${uid}`
+   })
+  }catch{console.error('account cleanup deferred')}
+ }
+}
+
+export async function expireData(db) {
+ await db`update film.jobs set state='expired' where state='done' and
+ (changed<=now()-interval '7 days' or uid in (select uid from film.accounts where deletion_requested is not null))`
+ await db`delete from film.erased_costs where created<=now()-interval '31 days'`
+ await db`delete from film.reports where created < now()-interval '90 days'`
+ await db`delete from film.free_claims c using film.accounts a where c.uid=a.uid and a.erased_at < now()-interval '90 days'`
+ await db`delete from film.voids where received<now()-interval '5 years'`
+ await db.begin(async t=>{
+   const ids=await t`select uid from film.accounts a where erased_at<now()-interval '90 days'
+     and not exists(select from film.sales s where s.uid=a.uid and
+       greatest(s.created,s.refunded_at)>now()-interval '5 years') limit 50 for update skip locked`
+   for(const {uid} of ids){
+    await t`delete from film.sales where uid=${uid}`
+    await t`delete from film.ledger where uid=${uid}`
+    await t`delete from film.accounts where uid=${uid}`
+   }
+ })
+}
+
+export async function retrySales(db,play) {
+ // Claim a bounded batch so a broken token cannot starve later purchases.
+ const sales=await db`update film.sales set attempts=attempts+1,
+   next_retry=now()+least(60,5*(1<<least(attempts,4)))*interval '1 minute'
+   where token in (select token from film.sales where not refunded and not consumed and next_retry<=now()
+   order by next_retry limit 3 for update skip locked) returning token,uid`
+ for(const s of sales)await verify(db,play,s.uid,s.token).catch(()=>console.error('consume deferred'))
+}

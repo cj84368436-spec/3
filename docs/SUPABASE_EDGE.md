@@ -10,7 +10,7 @@ Render/상시 Node 호스팅은 사용하지 않는다. 기존 001.sql의 비공
 - OpenAI 요청 제한 95초(무료 Edge 150초 제한 대비 여유). 요청 실패/타임아웃 또는 이미지 검증/저장 실패 시 원장에 release를 한 번만 기록. Edge가 강제 종료되어 catch가 실행되지 않아도 Cron 복구. 동일 작업 ID에 대해 공급자 유료 요청을 다시 보내지 않으므로 타임아웃된 과금은 사업자 비용으로 남을 수 있다. 공급자가 처리 완료했어도 앱에 전달하지 못하면 보수적으로 실패/복구한다.
 
 ## 배포/설정
-테스트 프로젝트 kkeujeok-test (서울, eifblvimushksrvfhhdi)에 001~005 적용. 새 테스트/운영 프로젝트는 SQL을 순서대로 한 번씩 적용한다. 003의 Cron은 005 일회용 인증 적용 후, 함수 배포 뒤에만 활성 URL을 구성한다. 프로젝트별 Edge endpoint는 아래 SQL에서 바꾼다.
+테스트 프로젝트 kkeujeok-test (서울, eifblvimushksrvfhhdi)에 001~006 적용. 새 테스트/운영 프로젝트는 SQL을 순서대로 한 번씩 적용한다. 003의 Cron은 005 일회용 인증 적용 후, 함수 배포 뒤에만 활성 URL을 구성한다. 프로젝트별 Edge endpoint는 아래 SQL에서 바꾼다.
 
     update film.edge_config
       set maintenance_url = 'https://PROJECT_REF.supabase.co/functions/v1/kkeujeok-api/maintenance'
@@ -26,10 +26,10 @@ Supabase Secrets 기본 제공 SUPABASE_URL, SUPABASE_DB_URL 및 서버 전용 �
 
 서버 비밀값은 Supabase Edge Functions Secrets에만 설정한다. 사용자가 별도 유료 승인하기 전에는 설정하지 않는다.
 - OPENAI_API_KEY, IMAGE_MODEL, IMAGE_QUALITY, MAX_WON_PER_CALL, DAY_WON, MONTH_WON, USER_DAILY (양의 정수 비용 상한)
-- ENABLE_IMAGE_API=approved (다른 값/미설정 시 AI 호출 불가)
+- ENABLE_IMAGE_API=approved 및 국외 이전 고지 확정 후 TRANSFER_NOTICE_APPROVED=v2 (다른 값/미설정 시 AI 호출 불가)
 - PLAY_MODE=play-test, GOOGLE_SERVICE_ACCOUNT_JSON (비밀키 JSON). 미설정 시 결제 검증 비활성화. 프로덕션 판매는 별도 승인.
 - Auth 이메일 OTP 템플릿, SMTP, 이메일 확인 및 익명 로그인 제한은 별도 실사용 설정/테스트 필요. Free 요금제 이메일 템플릿/발송 제한도 확인한다.
-- 실제 사진 권한, 공급자 보관 정책, 모델 품질/응답 시간/원가, Android 실기기 ViewShot 및 결제 SDK, Play 테스트 계정과 환불은 출시 전 검증한다. 결과 미수신 시 보관 기한은 별도 확정한다.
+- 실제 사진 권한, 공급자 보관 정책, 모델 품질/응답 시간/원가, Android 실기기 ViewShot 및 결제 SDK, Play 테스트 계정과 환불은 출시 전 검증한다. 미수신 결과는 완성 후 7일에 만료한다.
 - 운영용 Supabase 프로젝트, 최소 권한 DB 연결 계정, 경보, RLS/Storage 정책 점검, 계정 삭제·AI 신고 등은 출시 체크리스트에 유지한다.
 
 ## 검증 방법

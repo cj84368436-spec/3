@@ -42,6 +42,7 @@ before(async () => {
   await db.unsafe(readFileSync("migrations/001.sql", "utf8"));
   await db.unsafe(readFileSync("migrations/002_edge.sql", "utf8"));
   await db.unsafe(readFileSync("migrations/005_single_use_maintenance.sql", "utf8"));
+  await db.unsafe(readFileSync("migrations/006_account_and_recovery.sql", "utf8"));
 });
 after(async () => {
   await db.end();
@@ -360,7 +361,7 @@ test("edge: reject unauthenticated, disabled AI and payment, cross-user read",as
 });
 test("edge: image provider never retries a rejected or timed-out request",async()=>{
   let calls=0;
-  const generate=imageProvider({IMAGE_MODEL:"mock",OPENAI_API_KEY:"test"},async()=>{calls++;throw new DOMException("timeout","TimeoutError");});
+  const generate=imageProvider({IMAGE_MODEL:"gpt-image-2.6-flare",OPENAI_API_KEY:"test"},async()=>{calls++;throw new DOMException("timeout","TimeoutError");});
   await assert.rejects(generate(new Blob(["image"],{type:"image/jpeg"})));
   assert.equal(calls,1);
 });
@@ -375,4 +376,127 @@ test("edge: maintenance rejects stale tickets and atomically consumes one ticket
   const results=await Promise.all([attempt(),attempt()])
   assert.deepEqual(results.map(r=>r.status).sort(),[200,401])
   assert.equal((await attempt()).status,401)
+})
+
+import { clean as edgeClean } from "../supabase/functions/kkeujeok-api/core.mjs";
+import { erasePending, retrySales } from "../supabase/functions/kkeujeok-api/lifecycle.mjs";
+import { recoverPurchases, sendReceipt } from "../recovery.ts";
+
+function postAs(user,fresh=true){
+ const handler=createHandler({db,bucket,auth:()=>user,config:()=>({claim_pepper:pepper}),
+   recent:()=>fresh,removeUser:async()=>{}})
+ return (path,body={})=>handler(new Request("https://test.invalid"+path,{
+   method:"POST",headers:{Authorization:"Bearer mock"},body:JSON.stringify(body)}))
+}
+async function done(user){
+ const id=uuid()
+ await init(user);await reserve(db,user.id,id,quota)
+ await db`update film.jobs set state='running' where id=${id}`
+ await settle(db,id,true)
+ data.set(user.id+"/"+id+".png",Buffer.from("mock"))
+ return id
+}
+test("report deduplicates receipts, rejects other users, invalid reasons and direct SQL",async()=>{
+ const a=u(),job=await done(a),body={job,reason:"privacy"}
+ assert.equal((await postAs(u())("/reports",body)).status,404)
+ assert.equal((await postAs(a)("/reports",{job,reason:"arbitrary"})).status,400)
+ const reports=await Promise.all([1,2].map(async()=>{const r=await postAs(a)("/reports",body);assert.equal(r.status,201);return r.json()}))
+ assert.ok(reports[0].receipt);assert.deepEqual(...reports)
+ for(const role of ["anon","authenticated"])
+   await assert.rejects(db.begin(async t=>{await t.unsafe("set local role "+role);await t`select * from film.reports`}),{code:"42501"})
+})
+test("re-authentication, deletion queue, Storage before Auth, financial retention and duplicate free claim",async()=>{
+ const a=u(),uid=a.id,job=await done(a),token=uuid()
+ await verify(db,fixture((await init(a)).play_id),uid,token)
+ await postAs(a)("/reports",{job,reason:"hate"})
+ const path="/account/delete",body={uid,confirm:"DELETE"}
+ assert.equal((await postAs(a,false)(path,body)).status,403)
+ assert.equal((await postAs(u())(path,body)).status,400)
+ for(let i=0;i<2;i++)assert.equal((await postAs(a)(path,body)).status,202)
+ await assert.rejects(init(a),{status:403})
+ const removed=[]
+ await erasePending(db,id=>removed.push(id));assert.equal(removed.length,0)
+ await edgeClean(db,bucket);await erasePending(db,id=>removed.push(id))
+ assert.deepEqual(removed,[uid]);assert.equal(data.has(uid+"/"+job+".png"),false)
+ assert.equal((await db`select * from film.reports where job=${job}`).length,0)
+ assert.equal((await db`select * from film.jobs where uid=${uid}`).length,0)
+ assert.equal(+(await db`select sum(delta) as n from film.ledger where uid=${uid}`)[0].n,0)
+ assert.equal((await init({...u(),email:a.email})).balance,0)
+ await refund(db,token)
+ assert.equal((await db`select * from film.sales where token=${token} and refunded`).length,1)
+})
+test("lost ack response and restart replay safely, confirmed receipt skips network",async()=>{
+ const a=u(),id=await done(a),path="/jobs/"+id+"/ack"
+ assert.equal((await postAs(u())(path)).status,404)
+ let calls=0,saved=null
+ const retry=()=>sendReceipt(id,saved,async()=>{
+   assert.equal((await postAs(a)(path)).status,204)
+   if(++calls===1)throw Error("lost")
+ },async j=>{saved=j})
+ await assert.rejects(retry(),/lost/);assert.equal(saved,null)
+ await retry();await retry();assert.equal(calls,2)
+ await edgeClean(db,bucket);assert.equal(data.has(a.id+"/"+id+".png"),false)
+ assert.equal((await init(a)).balance,0)
+})
+test("unreceived result retained for six days, expired after seven and accepts late receipt",async()=>{
+ const a=u(),id=await done(a),key=a.id+"/"+id+".png"
+ await db`update film.jobs set changed=now()-interval '6 days' where id=${id}`
+ await edgeClean(db,bucket);assert.ok(data.has(key))
+ await db`update film.jobs set changed=now()-interval '7 days' where id=${id}`
+ await edgeClean(db,bucket);assert.equal(data.has(key),false)
+ assert.equal((await postAs(a)("/jobs/"+id+"/ack")).status,204)
+ assert.equal((await db`select state from film.jobs where id=${id}`)[0].state,"expired")
+})
+test("lost Play callback recovered from inventory, duplicate token and pending do not double grant",async()=>{
+ const a=u(),play=fixture((await init(a)).play_id)
+ const p={productId:"kkeujeok.film.12",purchaseToken:uuid(),purchaseState:"purchased"}
+ const restore=()=>recoverPurchases(async()=>[p,p,{...p,purchaseState:"pending"},{...p,productId:"unknown"}],async item=>{await verify(db,play,a.id,item.purchaseToken)})
+ assert.deepEqual(await restore(),{found:1,pending:true});await restore()
+ assert.equal((await init(a)).balance,13)
+})
+test("failed consumption retries under concurrent maintenance, then concurrent refunds post once",async()=>{
+ const a=u(),play=fixture((await init(a)).play_id),token=uuid()
+ let calls=0
+ play.consume=async()=>{if(++calls===1)throw Error("offline")}
+ await assert.rejects(verify(db,play,a.id,token),/offline/)
+ await db`update film.sales set consume_started=now()-interval '1 minute',next_retry=now()-interval '1 day' where token=${token}`
+ await Promise.all([retrySales(db,play),retrySales(db,play)])
+ assert.equal(calls,2);assert.equal((await init(a)).balance,13)
+ assert.equal((await db`select consumed from film.sales where token=${token}`)[0].consumed,true)
+ play.p.productLineItem[0].productOfferDetails.refundableQuantity=0
+ await Promise.all([verify(db,play,a.id,token),refund(db,token),refund(db,token)])
+ assert.equal((await init(a)).balance,1)
+ assert.equal((await db`select * from film.ledger where ref=${token} and event='refund'`).length,1)
+ assert.ok((await db`select refunded_at from film.sales where token=${token}`)[0].refunded_at)
+})
+test("retired and unknown image models fail before fetch, JSON edit contract uses mock only",async()=>{
+ let calls=0
+ const mock=async(url,{body})=>{
+   calls++;assert.equal(url,"https://api.openai.com/v1/images/edits")
+   const edit=JSON.parse(body)
+   assert.equal(edit.store,false);assert.equal(edit.images[0].image_url,"data:image/jpeg;base64,ZmlsZQ==")
+   assert.equal(edit.output_format,"png");assert.equal(edit.n,1)
+   return Response.json({data:[{b64_json:"YWJj"}]})
+ }
+ const run=IMAGE_MODEL=>imageProvider({IMAGE_MODEL},mock)(new Blob(["file"],{type:"image/jpeg"}))
+ for(const id of ["dall-e-3","gpt-image-1","gpt-image-1-mini","gpt-image-1.5","gpt-image-2","unknown"])
+   await assert.rejects(run(id),{status:503})
+ assert.equal(calls,0)
+ for(const id of ["gpt-image-2.6-flare","gpt-image-2.6-sunburst"])assert.equal((await run(id)).png.length,3)
+ assert.equal(calls,2)
+})
+test("deletion blocks queued generation and cleanup retries after Auth failure",async()=>{
+ const a=u(),id=uuid(),uid=a.id
+ await init(a);await reserve(db,uid,id,quota)
+ await db`update film.jobs set state='queued' where id=${id}`
+ assert.equal((await postAs(a)("/account/delete",{uid,confirm:"DELETE"})).status,202)
+ let calls=0
+ await runJob(db,bucket,{uid,id},async()=>{calls++})
+ assert.equal(calls,0)
+ await edgeClean(db,bucket)
+ await erasePending(db,async()=>{throw Error("temporary")})
+ assert.equal((await db`select erased_at from film.accounts where uid=${uid}`)[0].erased_at,null)
+ await db`update film.accounts set delete_attempt=null where uid=${uid}`
+ await erasePending(db,async()=>{})
+ assert.ok((await db`select erased_at from film.accounts where uid=${uid}`)[0].erased_at)
 })

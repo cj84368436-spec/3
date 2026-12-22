@@ -14,7 +14,7 @@ Expo Go에서는 Play Billing을 검증할 수 없다. 개발용 APK는 eas.json
 ## 2. 전용 Supabase 프로젝트
 
 1. 테스트용과 실제 운영용을 분리한다. 기존 다른 앱 프로젝트에 SQL을 적용하지 않는다. [Supabase](https://supabase.com/dashboard)에서 전용 프로젝트와 리전을 정한다. 생성 시 비용을 확인한다.
-2. SQL Editor에서 server/migrations/001~005 마이그레이션을 새 DB에 순서대로 한 번 적용한다. film 스키마를 Data API에 노출하지 않는다. 일반 사용자와 익명 역할은 RLS 및 스키마 권한으로 차단한다. 서버 DB 연결은 마이그레이션 소유자 또는 필요한 권한을 갖춘 전용 서버 역할만 사용한다. 실제 운영 전 최소 권한으로 분리한다.
+2. SQL Editor에서 server/migrations/001~006 마이그레이션을 새 DB에 순서대로 한 번 적용한다. film 스키마를 Data API에 노출하지 않는다. 일반 사용자와 익명 역할은 RLS 및 스키마 권한으로 차단한다. 서버 DB 연결은 마이그레이션 소유자 또는 필요한 권한을 갖춘 전용 서버 역할만 사용한다. 실제 운영 전 최소 권한으로 분리한다.
 3. Storage에서 kkeujeok-private이 비공개이고 기존 광범위한 storage.objects 정책이 없는지 확인한다. 두 계정 및 익명 세션으로 직접 목록 조회·다운로드·덮어쓰기가 거절되는지 확인한다.
 4. Auth의 이메일 확인을 켜고 익명 가입을 끈다. 가입과 Magic Link 메일 템플릿에 인증번호 {{ .Token }}을 넣는다. SMTP와 발송 제한, 가입 남용 방지 방법을 검토한다. 실사용 전 인증번호 재발송과 만료, 다른 이메일 로그인, 재설치를 확인한다.
 5. 앱에는 EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_KEY (sb_publishable_로 시작)만 공개 연결값으로 지정한다. EXPO_PUBLIC_MODE=play-test는 테스트 계정용이다. 환경 변경 시 네이티브 앱을 다시 빌드한다. 일반 웹 데모는 계속 모의 모드다.
@@ -23,7 +23,7 @@ Expo Go에서는 Play Billing을 검증할 수 없다. 개발용 APK는 eas.json
 
 [Supabase Edge 구성·환경값·Cron·복구 검증](SUPABASE_EDGE.md)을 따른다. Render와 상시 Node 서버 호스팅은 사용하지 않는다. 기존 Node 서버는 로컬 회귀 테스트에만 남겨둔다. EXPO_PUBLIC_API_URL 대신 Supabase 프로젝트 URL에서 Edge Function 경로를 자동 구성한다. 앱에서 JPEG 재인코딩/1536px 축소, 그림일기 테두리·줄노트/원고지·날짜·수동 날씨·메모 합성, 내보내기를 담당한다.
 
-AI 키와 Google Play 서비스 계정 비밀값은 Supabase Secrets에만 등록한다. 실제 AI 요청 및 구매 검증 활성화는 별도 승인 필요. 무료 Edge Function 최대 실행 시간 150초에 대비해 OpenAI 요청은 95초로 중단한다. 작업 실패/타임아웃은 즉시 트랜잭션으로 복구하며, 강제 종료에도 1분 간격 DB Cron이 3분 이상 정체된 작업을 찾아 필름을 한 번만 복구한다. 원본과 저장 확인된 결과는 5분 간격 정리 작업에서 재시도한다. DB/Storage 장애 시 완료 시간이 보장되지 않는다. 미수신 결과 보관 기한 및 개인정보 고지, 앱 계정 삭제는 출시 전 확정한다.
+AI 키와 Google Play 서비스 계정 비밀값은 Supabase Secrets에만 등록한다. 실제 AI 요청 및 구매 검증 활성화는 별도 승인 필요. 무료 Edge Function 최대 실행 시간 150초에 대비해 OpenAI 요청은 95초로 중단한다. 작업 실패/타임아웃은 즉시 트랜잭션으로 복구하며, 강제 종료에도 1분 간격 DB Cron이 3분 이상 정체된 작업을 찾아 필름을 한 번만 복구한다. 원본과 저장 확인된 결과는 5분 간격 정리 작업에서 재시도한다. DB/Storage 장애 시 완료 시간이 보장되지 않는다. 미수신 결과는 완성 후 7일에 만료한다. 출시 전 개인정보 고지와 삭제 경로를 검토한다.
 
 ## 4. Play Console과 결제
 

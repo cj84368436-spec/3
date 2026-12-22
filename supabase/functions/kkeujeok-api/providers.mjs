@@ -1,3 +1,4 @@
+import {Buffer} from "node:buffer";
 import { check } from "./domain.mjs";
 import { prompt } from "./prompt.mjs";
 import { IMAGE_TIMEOUT, MAX_OUTPUT } from "./core.mjs";
@@ -5,18 +6,24 @@ function decode(s) {
   check(typeof s==="string"&&s.length<=Math.ceil(MAX_OUTPUT*4/3)+8);
   return Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 }
+export function compatibleImage(env){
+  return ["gpt-image-2.6-flare","gpt-image-2.6-sunburst"].includes(env.IMAGE_MODEL)
+    && ["low","medium","high"].includes(env.IMAGE_QUALITY||"low");
+}
 export function imageProvider(env, fetcher=fetch) {
   return async(image)=>{
-    const form=new FormData();
-    form.append("image",image,"photo.jpg");
-    for(const [k,v] of Object.entries({
-      model:env.IMAGE_MODEL,prompt,n:"1",quality:env.IMAGE_QUALITY||"low",
-      size:"auto",output_format:"png"
-    }))form.append(k,v);
+    check(compatibleImage(env),503);
+    // Stored-edit opt-out is explicitly documented for JSON edits.
+    const photo=Buffer.from(await image.arrayBuffer()).toString("base64");
+    const body=JSON.stringify({
+      images:[{image_url:"data:image/jpeg;base64,"+photo}],
+      model:env.IMAGE_MODEL,prompt,n:1,quality:env.IMAGE_QUALITY||"low",
+      size:"auto",output_format:"png",store:false
+    });
     // No provider retry, including ambiguous timeout. Persisted watchdog refunds.
     const response=await fetcher("https://api.openai.com/v1/images/edits",{
-      method:"POST",headers:{Authorization:"Bearer "+env.OPENAI_API_KEY},
-      body:form,signal:AbortSignal.timeout(IMAGE_TIMEOUT)
+      method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+env.OPENAI_API_KEY},
+      body,signal:AbortSignal.timeout(IMAGE_TIMEOUT)
     });
     check(response.ok);
     const payload=await response.json();

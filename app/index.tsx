@@ -1,3 +1,5 @@
+import {DeleteAccount,Privacy,Report,transfer} from "../safety"
+import {sendReceipt} from "../recovery"
 import {
   api,
   auth,
@@ -12,7 +14,7 @@ import {
 } from "../service";
 import React, { useState, useEffect, useRef } from "react";
 import {
-  BackHandler,
+  BackHandler, AppState,
   View,
   Text,
   StyleSheet as S,
@@ -49,7 +51,7 @@ type Data = {
   entries: Entry[];
   film: number;
   pending: number;
-  job?: string;
+  job?: string;ack?:string;
   draft?: number;
 };
 const sky = "#cde4ff",
@@ -182,7 +184,7 @@ function Diary({
   const motion = useRef(new Animated.Value(0)).current;
   function go(p: Page) {
     msg("");
-    setPage(p);
+    setPage(p);privacy(false);remove("");
     if (p !== "camera") start(false);
     if (p !== "result" && p !== "detail") markSheetReady("");
     if (p !== "check") {
@@ -190,17 +192,41 @@ function Diary({
       agree(false);
     }
   }
+  const [showPrivacy,privacy]=useState(false),[deleteEmail,remove]=useState("");
+  const receiptBusy=useRef(false)
   const shop = useFilmShop({ account, refresh });
   async function refresh() {
     if (!uid) return;
     try {
-      const me: Account = await api("/me");
+      const me: Account = await api("/me",undefined,uid);
       update(me);
       return me;
     } catch {
       msg("서버 연결을 확인해 주세요. 필름에서 다시 확인할 수 있어요.");
     }
   }
+  useEffect(()=>{
+    const job=data.ack
+    if(!job||!uid)return
+    let live=true
+    async function retry(){
+      if(!live||!job||receiptBusy.current)return
+      receiptBusy.current=true
+      try{
+        const confirmed=await Storage.getItem(key+".confirmed")
+        if(confirmed===job)return
+        await sendReceipt(job,confirmed,async id=>{await api("/jobs/"+id+"/ack","{}",uid)},async id=>{
+          if(live)await Storage.setItem(key+".confirmed",id)
+        })
+        if(live)await refresh()
+      }catch{if(live)msg("그림은 기기에 저장됐어요. 연결되면 저장 확인을 다시 보낼게요.")}
+      finally{receiptBusy.current=false}
+    }
+    retry()
+    const timer=setInterval(retry,30000)
+    const sub=AppState.addEventListener("change",state=>{if(state==="active")retry()})
+    return ()=>{live=false;clearInterval(timer);sub.remove()}
+  },[data.ack,uid])
   useEffect(() => {
     let active = true;
     async function load() {
@@ -222,7 +248,7 @@ function Diary({
       loaded(true);
       if (uid) {
         const me = await refresh();
-        if (active && me?.job && !d.job) {
+        if (active && me?.job && !d.job && me.job.id!==d.ack) {
           set((current) => ({ ...current, job: me.job?.id }));
           go("busy");
         }
@@ -246,7 +272,7 @@ function Diary({
       return true;
     });
     return () => sub.remove();
-  }, [page]);
+  }, [page,deleteEmail,showPrivacy]);
   const sending = useRef(false);
   async function begin() {
     if (!connected)
@@ -264,6 +290,7 @@ function Diary({
       refresh();
       return;
     }
+    if(account.job?.id===data.ack&&data.ack){refresh();return msg("저장 확인 후 다시 시도해 주세요.")}
     if (account.job) {
       set({ ...data, job: account.job.id });
       return go("busy");
@@ -292,23 +319,17 @@ function Diary({
     write(e.memo);
     chooseSheet(e.style || "plain");
     chooseWeather(e.weather || "");
-    const saved = await commit(
+    await commit(
       {
         ...data,
         pending: 0,
         job: undefined,
-        draft: e.id,
+        draft: e.id,ack:file?data.job:undefined,
         film: 0,
         entries: old ? data.entries : [e, ...data.entries],
       },
       "result",
     );
-    if (saved && file) {
-      await api("/jobs/" + data.job + "/ack", "{}").catch(() =>
-        msg("다음 연결 때 저장을 확인할게요."),
-      );
-      refresh();
-    }
   }
   useEffect(() => {
     if (!connected || page !== "busy" || !data.job) return;
@@ -319,7 +340,7 @@ function Diary({
       if (!active) return;
       if (!sending.current) {
         try {
-          const result = await api("/jobs/" + job);
+          const result = await api("/jobs/" + job,undefined,uid);
           if (!active) return;
           if (result instanceof Uint8Array) {
             const name = job + ".png";
@@ -327,9 +348,10 @@ function Diary({
             file.write(result);
             if (file.size !== result.length) throw Error("file");
             await finish(name);
-          } else if (result.state === "failed" || result.state === "ack") {
+          } else if (result.state === "failed" || result.state === "ack" || result.state === "expired") {
             await commit({ ...data, job: undefined }, "camera");
             refresh();
+            if(result.state==="expired")msg("7일 보관 기간이 지나 서버 그림이 삭제됐어요.")
             if (result.state === "failed")
               msg("변환하지 못해 필름을 돌려드렸어요.");
             return;
@@ -432,6 +454,8 @@ function Diary({
     }
   }
   function back() {
+    if(deleteEmail){remove("");return}
+    if(showPrivacy){privacy(false);return}
     if (page === "film") carry.current = "";
     if (page === "delete") go("detail");
     else if (page === "camera" || page === "detail" || page === "settings")
@@ -584,7 +608,7 @@ function Diary({
             <Pressable
               accessibilityRole="button"
               onPress={() => {
-                if (data.job || account?.job) {
+                if (data.job || (account?.job&&account.job.id!==data.ack)) {
                   set({ ...data, job: data.job || account?.job?.id });
                   go("busy");
                 } else {
@@ -733,12 +757,12 @@ function Diary({
             </View>
           </>
         ) : page === "check" ? (
-          <View style={[panel, { flex: 1 }]}>
+          <ScrollView contentContainerStyle={panel}>
             <Title>사진 확인</Title>
             <Image
               source={photo === "demo" ? art : { uri: photo }}
               resizeMode="contain"
-              style={{ width: "100%", flex: 1 }}
+              style={{ width: "100%", height: Math.max(175,height*.34),flexGrow:1 }}
               onError={() => {
                 go("camera");
                 msg("사진을 읽지 못했어요. 다시 선택해 주세요.");
@@ -747,7 +771,7 @@ function Diary({
             <Text style={note}>
               {connected
                 ? consent
-                  ? "변환을 위해 선택한 사진을 서버와 OpenAI에 전송합니다. 서버 원본은 처리 후 자동 삭제하며 결과는 기기 저장 확인까지 보관합니다. OpenAI 보관 정책이 적용됩니다. 전송에 동의하시나요?"
+                  ? "" + transfer + " 서버 결과는 저장 확인 또는 7일 후 삭제합니다. 전송에 동의하시나요?"
                   : "사진과 필름 수를 확인해 주세요."
                 : "사진은 전송하지 않아요. 테스트에서는 미리 그린 샘플이 표시돼요."}
               남은 필름 {connected && !account ? "확인" : balance + "장"}
@@ -764,7 +788,7 @@ function Diary({
               go={begin}
             />
             <Button label="취소 · 다시 찍기" go={back} />
-          </View>
+          </ScrollView>
         ) : page === "busy" ? (
           <View style={[panel, center]}>
             <Animated.View
@@ -860,6 +884,7 @@ function Diary({
                 />
               </View>
               {actions}
+              {connected&&filename&&<Report key={filename} job={filename.replace(/\.png$/,"")} owner={uid}/>}
               {detail && <Button label="일기 삭제" go={() => go("delete")} />}
             </View>
           </ScrollView>
@@ -947,6 +972,7 @@ function Diary({
                       >
                         {d.getMonth() + 1}월 {d.getDate()}일
                       </Text>
+                      {e.file&&<Text style={{color:"#385778"}}>AI 생성 그림</Text>}
                       <Text
                         numberOfLines={3}
                         style={{ fontFamily: "pen", fontSize: 21 }}
@@ -967,7 +993,13 @@ function Diary({
           </View>
         ) : (
           <ScrollView contentContainerStyle={panel}>
-            {page === "delete" ? (
+            {deleteEmail?<><DeleteAccount owner={uid} email={deleteEmail} onAccepted={async()=>{
+              let failed=false
+              for(const entry of data.entries)if(entry.file)try{const f=picture(entry.file);if(f.exists)f.delete()}catch{failed=true}
+              try{await Storage.multiRemove([key,key+".confirmed"])}catch{failed=true}
+              const result=await auth?.signOut({scope:"local"})
+              if(failed||result?.error)throw Error()
+            }}/><Button label="돌아가기" go={back}/></>:showPrivacy?<><Privacy/><Button label="돌아가기" go={back}/></>:page === "delete" ? (
               <>
                 <Title>삭제할까요?</Title>
                 <Button
@@ -994,11 +1026,16 @@ function Diary({
                 </Title>
                 <Text style={note}>
                   {connected
-                    ? "메모와 그림은 이 기기에만 저장돼요. 삭제·재설치 시 사라져요. 필름은 인증한 계정에 남아요."
+                    ? "일기와 메모는 이 기기에만 저장돼요. 삭제·재설치 시 사라져요. 필름은 인증한 계정에 남아요."
                     : `테스트 모드에서는 AI 변환과 결제를 이용하지 않아요. 메모와
                   샘플 기록은 이 기기에만 저장되며 앱이나 사이트 데이터를 지우면
                   사라져요.`}
                 </Text>
+                {page==="settings"&&<Button label="개인정보처리방침" go={()=>privacy(true)}/>}
+                {page==="settings"&&!!uid&&<Button label="회원 탈퇴" go={async()=>{
+                  const email=(await auth?.getSession())?.data.session?.user.email
+                  if(email)remove(email);else msg("로그인을 확인해 주세요.")
+                }}/>}
                 {connected ? (
                   !uid ? (
                     <Login />

@@ -1,3 +1,4 @@
+import {requestDeletion,expireData,erasePending,retrySales} from "./lifecycle.mjs";
 import { check, account, reserve, settle, verify, refund } from "./domain.mjs";
 export const MAX_INPUT = 8 * 1024 * 1024;
 export const MAX_OUTPUT = 12 * 1024 * 1024;
@@ -70,15 +71,16 @@ export function validPng(b) {
 }
 export async function clean(db, bucket) {
   await db`select film.recover_stale_jobs()`;
+  await expireData(db);
   const rows=await db`select * from film.jobs where
-    (not original_removed and state in ('done','failed','ack')) or
-    (not result_removed and state in ('ack','failed')) order by changed limit 25`;
+    (not original_removed and state in ('done','failed','ack','expired')) or
+    (not result_removed and state in ('ack','failed','expired')) order by changed limit 25`;
   for (const j of rows) {
     const both=j.state!=="done";
-    await unwrap(bucket.remove(both?[original(j),result(j)]:[original(j)]));
+    try{await unwrap(bucket.remove(both?[original(j),result(j)]:[original(j)]));
     await db`update film.jobs set original_removed=true,
       result_removed=case when ${both} then true else result_removed end
-      where id=${j.id}`;
+      where id=${j.id}`;}catch{console.error("storage cleanup deferred")}
   }
 }
 // Each job may start the billed provider call only once. A killed worker is never retried.
@@ -89,6 +91,8 @@ export async function runJob(db,bucket,j,generate) {
   let usage=null;
   try {
     const image=await unwrap(bucket.download(original(j)));
+    const [active]=await db`select 1 from film.accounts where uid=${j.uid} and deletion_requested is null`;
+    check(active,403);
     const generated=await generate(image);
     usage=generated.usage ?? null;
     check(validPng(generated.png));
@@ -104,7 +108,7 @@ export async function runJob(db,bucket,j,generate) {
     try {
       await unwrap(bucket.remove([original(j)]));
       await db`update film.jobs set original_removed=true where id=${j.id}
-        and state in ('done','failed','ack')`;
+        and state in ('done','failed','ack','expired')`;
     } catch { /* periodic cleanup retries */ }
   }
 }
@@ -128,7 +132,7 @@ export async function reconcile(db,play) {
     }
   }
 }
-export function createHandler({db,auth,bucket,config,quota,generate,play,defer}) {
+export function createHandler({db,auth,bucket,config,quota,generate,play,defer,recent,removeUser}) {
   return async (req)=>{
     try {
       if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
@@ -142,12 +146,9 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer})
           returning singleton`;
         check(tickets.length===1,401);
         await clean(db,bucket);
+        await erasePending(db,removeUser);
         if(play) {
-          // Separate bounded attempts allow later retry without duplicate credit.
-          for(const s of await db`select uid,token from film.sales where not refunded and not consumed
-              order by created limit 3`) {
-            await verify(db,play,s.uid,s.token).catch(()=>{});
-          }
+          await retrySales(db,play);
           await reconcile(db,play);
         }
         return json({ok:true});
@@ -158,10 +159,27 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer})
       check(user,401);
       const conf=await config();
       const uid=user.id;
+      if(path==="/account/delete"&&req.method==="POST"){
+        const body=JSON.parse(new TextDecoder().decode(await readBounded(req,512)));
+        check(body.confirm==="DELETE"&&body.uid===uid,400);
+        check(removeUser&&recent&&await recent(jwt,uid),403);
+        await requestDeletion(db,uid);
+        return json({status:"requested"},202);
+      }
       const a=await account(db,user,conf.claim_pepper);
       if(path==="/me"&&req.method==="GET"){
+        await db`update film.jobs set state='expired' where uid=${uid} and state='done' and changed<=now()-interval '7 days'`
         const [job]=await db`select id,state from film.jobs where uid=${uid} and state in ('upload','queued','running','done')`;
         return json({...a,job,ai:!!generate,play:play?(play.test?"play-test":"production"):null});
+      }
+      if(path==="/reports"&&req.method==="POST"){
+        const {job,reason}=JSON.parse(new TextDecoder().decode(await readBounded(req,1024)));
+        check(uuid.test(job)&&["harm","sexual","privacy","hate","other"].includes(reason),400);
+        const [r]=await db`insert into film.reports(uid,job,reason)
+          select uid,id,${reason} from film.jobs where id=${job} and uid=${uid} and state in ('done','ack','expired')
+          on conflict(uid,job,reason) do update set reason=excluded.reason returning id`;
+        check(r,404);
+        return json({receipt:r.id},201);
       }
       if(path==="/play"&&req.method==="POST"){
         check(play,503);
@@ -172,13 +190,16 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer})
       if(!m || !uuid.test(m[1]))return json({error:"not found"},404);
       const id=m[1], j={uid,id};
       if(m[2]&&req.method==="POST"){
-        const rows=await db`update film.jobs set state='ack',changed=now() where uid=${uid} and id=${id}
+        const rows=await db`update film.jobs set state='ack',changed=case when state='done' then now() else changed end where uid=${uid} and id=${id}
           and state in ('done','ack') returning id`;
-        check(rows.length,404);
+        if(!rows.length){
+          const [expired]=await db`select 1 from film.jobs where uid=${uid} and id=${id} and state='expired'`;
+          check(expired,404);
+        }
         return new Response(null,{status:204,headers:cors});
       }
       if(!m[2]&&req.method==="GET"){
-        const [row]=await db`select uid,id,state from film.jobs where uid=${uid} and id=${id}`;
+        const [row]=await db`select uid,id,case when state='done' and changed<=now()-interval '7 days' then 'expired' else state end as state from film.jobs where uid=${uid} and id=${id}`;
         check(row,404);
         if(row.state!=="done")return json({state:row.state});
         const png=await unwrap(bucket.download(result(row)));
@@ -186,7 +207,7 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer})
       }
       if(!m[2]&&req.method==="POST"){
         check(generate,503);
-        check(req.headers.get("x-consent")==="v1"&&req.headers.get("content-type")?.split(";")[0]==="image/jpeg",400);
+        check(req.headers.get("x-consent")==="transfer-v2"&&req.headers.get("content-type")?.split(";")[0]==="image/jpeg",400);
         const bytes=await readBounded(req,MAX_INPUT);
         check(validJpeg(bytes),400);
         if(await reserve(db,uid,id,quota)){

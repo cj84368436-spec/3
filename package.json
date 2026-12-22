@@ -9,7 +9,8 @@
     "check": "tsc --noEmit",
     "build": "expo export -p web",
     "android": "expo run:android",
-    "ios": "expo run:ios"
+    "ios": "expo run:ios",
+    "postbuild": "node scripts/web-route.mjs"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",

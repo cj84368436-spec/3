@@ -54,6 +54,7 @@ export const DiarySheet=forwardRef<View,{sheet:Sheet;width:number;onReady:()=>vo
             <Text style={{fontFamily:"pen",fontSize:17*scale,color:ink}}>{line.join("")}</Text>
           </View>)}
       </View>
+      {sheet.uri&&<Text style={{fontFamily:"pen",alignSelf:"flex-end",fontSize:15*scale,color:ink}}>AI 생성 그림</Text>}
     </View>;
   }
 );
@@ -68,7 +69,7 @@ export async function renderWebSheet(sheet:Sheet):Promise<string>{
   const grid=sheet.style==="grid", cell=(w-2*pad-12)/COLS;
   const footer=grid?cell*1.35*ROWS:26*s*ROWS;
   const ih=w*.92, iy=pad+36*s;
-  c.width=w;c.height=Math.ceil(iy+ih+30+footer+pad);
+  c.width=w;c.height=Math.ceil(iy+ih+30+footer+pad+(sheet.uri?60:0));
   const ctx=c.getContext("2d");if(!ctx)throw Error("canvas");
   ctx.fillStyle=paper;ctx.fillRect(0,0,w,c.height);
   ctx.strokeStyle=blue;ctx.lineWidth=4;ctx.strokeRect(2,2,w-4,c.height-4);
@@ -95,6 +96,7 @@ export async function renderWebSheet(sheet:Sheet):Promise<string>{
       ctx.fillText(line.join(""),pad,y-39,w-pad*2);
     }
   });
+  if(sheet.uri){font(45);ctx.fillText("AI 생성 그림",w-pad-ctx.measureText("AI 생성 그림").width,c.height-pad-24)}
   const blob=await new Promise<Blob>((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(Error("canvas")),"image/png"));
   return URL.createObjectURL(blob);
 }

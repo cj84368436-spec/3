@@ -14,17 +14,19 @@ import { File, Paths } from "expo-file-system";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { randomUUID } from "expo-crypto";
 import { fetch } from "expo/fetch";
+import {recoverPurchases} from "./recovery";
 import type { Purchase } from "expo-iap";
 export const mode = process.env.EXPO_PUBLIC_MODE;
 export const connected =
   Platform.OS !== "web" && (mode === "production" || mode === "play-test");
 const project = process.env.EXPO_PUBLIC_SUPABASE_URL;
-const origin = project?.replace(/\/$/, "");
+const origin = project && /^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(project) ? project.replace(/\/$/, "") : undefined;
 const testOrigin = "https://eifblvimushksrvfhhdi.supabase.co";
 const matchesEnvironment = mode === "play-test" ? origin === testOrigin
   : mode === "production" && origin !== testOrigin;
 const url = matchesEnvironment && origin ? origin + "/functions/v1/kkeujeok-api" : undefined;
 const key = process.env.EXPO_PUBLIC_SUPABASE_KEY;
+export const deletionConfig = url && origin && key?.startsWith("sb_publishable_") ? {url,origin,key} : null;
 export const auth =
   connected &&
   project?.startsWith("https://") &&
@@ -49,9 +51,9 @@ export type Account = {
   play: string | null;
   job?: { id: string; state: string };
 };
-export async function api(path: string, body?: Uint8Array | string) {
+export async function api(path: string, body?: Uint8Array | string, owner?:string) {
   const session = (await auth?.getSession())?.data.session;
-  if (!session) throw Error("로그인해 주세요.");
+  if (!session || (owner && session.user.id!==owner)) throw Error("로그인해 주세요.");
   const timer = new AbortController(),
     deadline = setTimeout(() => timer.abort(), 45000);
   try {
@@ -62,7 +64,7 @@ export async function api(path: string, body?: Uint8Array | string) {
         apikey: key!,
         "Content-Type":
           typeof body === "string" ? "application/json" : "image/jpeg",
-        "X-Consent": "v1",
+        "X-Consent": "transfer-v2",
       },
       body: body instanceof Uint8Array ? new Uint8Array(body).buffer : body,
       signal: timer.signal,
@@ -198,6 +200,8 @@ export function useFilmShop({
     [message, msg] = useState(""),
     [busy, wait] = useState(false);
   const lock = useRef(false);
+  const retry = useRef<()=>Promise<void>>(async()=>{});
+  const started = useRef(0);
   const enabled =
     Platform.OS === "android" &&
     !!account &&
@@ -254,16 +258,25 @@ export function useFilmShop({
             : "결제하지 못했어요. 구매 내역을 확인해 주세요.",
         ),
       );
+    let querying=false;
     async function restore() {
-      if (!iap) return;
+      if (!iap || !alive || querying) return;
+      querying=true;
       try {
-        for (const p of await iap.getAvailablePurchases())
-          if (alive) await verify(p);
-        if (alive) refresh();
+        const result=await recoverPurchases(()=>iap.getAvailablePurchases(),async p=>{if(alive)await verify(p)});
+        if(!alive)return
+        if(result.pending){
+          lock.current=true;wait(true);msg("결제 승인 대기 중이에요.");
+        }else if(!result.found && !processing.size && lock.current && Date.now()-started.current>60000){
+          end("진행 중인 구매가 없어요. 잔액을 다시 확인했어요.");
+        }
+        refresh();
       } catch {
-        end("Play 연결을 확인해 주세요.");
-      }
+        if(alive)msg("Play 연결을 확인해 주세요. 자동으로 다시 시도할게요.");
+      } finally{querying=false}
     }
+    retry.current=restore;
+    const timer=setInterval(()=>{if(AppState.currentState==='active')restore()},30000);
     const sub = AppState.addEventListener("change", (s) => {
       if (s === "active") restore();
     });
@@ -284,6 +297,7 @@ export function useFilmShop({
       .catch(() => end("Play 스토어 연결을 확인해 주세요."));
     return () => {
       alive = false;
+      clearInterval(timer);retry.current=async()=>{};
       a.remove();
       b.remove();
       sub.remove();
@@ -294,7 +308,7 @@ export function useFilmShop({
     if (!iap || !account || lock.current) return;
     lock.current = true;
     wait(true);
-    msg("Play에서 구매를 확인해 주세요.");
+    started.current=Date.now();msg("Play에서 구매를 확인해 주세요.");
     try {
       await iap.requestPurchase({
         type: "in-app",
@@ -327,27 +341,7 @@ export function useFilmShop({
       </Text>
       <Action
         label="구매 내역 다시 확인"
-        onPress={async () => {
-          refresh();
-          if (iap)
-            try {
-              for (const p of await iap.getAvailablePurchases()) {
-                if (p.purchaseState === "pending") {
-                  msg("결제 승인 대기 중이에요.");
-                  return;
-                }
-                if (p.purchaseState === "purchased" && p.purchaseToken)
-                  await api(
-                    "/play",
-                    JSON.stringify({ token: p.purchaseToken }),
-                  );
-              }
-              refresh();
-              end("잔액을 다시 불러왔어요.");
-            } catch {
-              end("구매 내역을 확인할 수 없어요.");
-            }
-        }}
+        onPress={()=>{if(iap)retry.current();else refresh()}}
       />
     </View>
   );

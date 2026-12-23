@@ -17,6 +17,7 @@ export async function applyRefund(db, uid, payload) {
   check(
     payload &&
       Object.keys(payload).length === 2 &&
+      typeof payload.lot === "string" &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
         payload.lot,
       ) &&

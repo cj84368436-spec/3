@@ -73,6 +73,7 @@ begin
  select * into strict c from film.refund_cases where id=p_case for update;
  if c.status='confirmed' and c.evidence=p_evidence and c.units=p_units and c.paid_won=p_won then return false; end if;
  if c.status<>'review' or l.legacy or p_units is null or p_units<=0 or p_units>l.units-l.used-l.reserved-l.recovered
+  or (select balance from film.accounts where uid=l.uid)<p_units
   or p_won is null or p_won<=0 or p_evidence is null or p_evidence !~ '^[0-9a-f]{64}$'
   then raise exception 'review required'; end if;
  update film.refund_cases set status='confirmed',resolved=now(),units=p_units,paid_won=p_won,evidence=p_evidence where id=p_case;

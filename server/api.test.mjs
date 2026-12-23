@@ -1041,6 +1041,7 @@ test("Toss review: IDOR, forged cash amounts, concurrent requests, partial recon
  assert.equal((await post("bad",body)).status,401)
  assert.equal((await post((await tossClient(2003).run()).session,body)).status,404)
  assert.equal((await post(token,{...body,paid_won:1900})).status,400)
+ assert.equal((await post(token,{...body,lot:[lot.id]})).status,400)
  const [a,b]=await Promise.all([post(token,body),post(token,body)])
  assert.equal(a.status,202)
  const receipt=(await a.json()).id

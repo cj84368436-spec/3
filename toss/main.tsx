@@ -1,3 +1,4 @@
+import { Policy, Terms, Refunds } from "./Refunds";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { TDSMobileProvider, Button } from "@toss/tds-mobile";
@@ -37,7 +38,15 @@ type Diary = {
   orders: string[];
   pending?: number;
 };
-type Page = "home" | "check" | "busy" | "detail" | "diary" | "shop" | "delete";
+type Page =
+  | "settings"
+  | "home"
+  | "check"
+  | "busy"
+  | "detail"
+  | "diary"
+  | "shop"
+  | "delete";
 function Calendar({
   entries,
   open,
@@ -95,6 +104,12 @@ function App() {
   const [page, go] = useState<Page>("home"),
     [note, msg] = useState(""),
     [photo, preview] = useState("");
+  const [section, sectionTo] = useState<"terms" | "policy" | "apply">("terms");
+  function settings(tab: typeof section) {
+    sectionTo(tab);
+    preview("");
+    go("settings");
+  }
   const [cal, toggle] = useState(false),
     [entry, edit] = useState<Entry>();
   const [data, set] = useState<Diary>({ entries: [], film: 1, orders: [] });
@@ -295,15 +310,21 @@ function App() {
           끄적
           <Icon name="line" size={60} blue />
         </strong>
-        <button
-          aria-label="홈"
-          onClick={() => {
-            preview("");
-            go("home");
-          }}
-        >
-          <Icon name="camera" />
-        </button>
+        {page === "home" ? (
+          <button aria-label="설정" onClick={() => settings("terms")}>
+            <Icon name="settings" />
+          </button>
+        ) : (
+          <button
+            aria-label="홈"
+            onClick={() => {
+              preview("");
+              go("home");
+            }}
+          >
+            <Icon name="camera" />
+          </button>
+        )}
       </header>
       {note && <p role="alert">{note}</p>}
       {page === "home" && (
@@ -506,6 +527,41 @@ function App() {
           </button>
         </>
       )}
+      {page === "settings" && (
+        <>
+          <h2>설정</h2>
+          <nav className="rule-tabs" aria-label="설정 메뉴">
+            <button
+              aria-pressed={section === "terms"}
+              onClick={() => sectionTo("terms")}
+            >
+              이용약관
+            </button>
+            <button
+              aria-pressed={section === "policy"}
+              onClick={() => sectionTo("policy")}
+            >
+              환불 규정
+            </button>
+            <button
+              aria-pressed={section === "apply"}
+              onClick={() => sectionTo("apply")}
+            >
+              환불 신청
+            </button>
+          </nav>
+          {section === "terms" ? (
+            <Terms />
+          ) : section === "policy" ? (
+            <Policy />
+          ) : (
+            <Refunds
+              connected={!demo && balance !== undefined}
+              login={() => go("shop")}
+            />
+          )}
+        </>
+      )}
       {page === "shop" && (
         <>
           <h2>필름 {show}장</h2>
@@ -543,6 +599,19 @@ function App() {
                 토스로 로그인
               </Button>
             )}
+          <section className="rules checkout">
+            <p>
+              미사용 유료 필름은 법정 기간 내 전액, 일부 사용 시 법적으로 환불
+              가능한 미사용분만 환불해요. 전부 정상 사용하면 법정 요건에 따라
+              단순 변심 환불이 제한될 수 있어요. 무료·보상 필름은 현금 환불
+              대상이 아니에요. 법정 예외는 보장해요.
+            </p>
+            <details>
+              <summary>결제 전 환불 규정 보기</summary>
+              <Policy />
+            </details>
+            <button onClick={() => settings("apply")}>환불 신청</button>
+          </section>
           {packs.map((p) => {
             const item = store?.products.find((i) => i.sku === p.sku);
             return (
@@ -578,7 +647,11 @@ function App() {
                 <button onClick={() => askExit(true)}>회원탈퇴</button>
               ) : (
                 <>
-                  <p>탈퇴하면 이 기기의 일기와 남은 필름을 복구할 수 없어요.</p>
+                  <p>
+                    탈퇴하면 이 기기의 일기를 복구할 수 없어요. 남은 유료 필름은
+                    환불 신청에서 확인해 주세요. 탈퇴해도 법정 환불 권리는
+                    유지돼요.
+                  </p>
                   <button disabled={working} onClick={() => askExit(false)}>
                     취소
                   </button>

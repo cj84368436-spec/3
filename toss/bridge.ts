@@ -212,3 +212,40 @@ export async function shop(grant: (order: string, sku: string) => boolean) {
       }),
   };
 }
+
+export interface PurchaseLot {
+  id: string;
+  credited: string;
+  units: number;
+  used: number;
+  reserved: number;
+  remaining: number;
+  recovered: number;
+  legacy: boolean;
+  receipt: string | null;
+  status: "review" | "confirmed" | "closed" | null;
+  reason: string | null;
+}
+export async function refundReview(request?: { lot: string; reason: string }) {
+  if (!token || demo) throw Error();
+  const response = await fetch(
+    endpoint.replace(/kkeujeok-toss$/, "kkeujeok-api/refunds"),
+    {
+      method: request ? "POST" : "GET",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: request ? JSON.stringify(request) : undefined,
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(12000),
+    },
+  );
+  if (response.status === 401) {
+    token = "";
+    window.dispatchEvent(new Event("kkeujeok:expired"));
+  }
+  if (!response.ok) throw Error();
+  return response.json();
+}

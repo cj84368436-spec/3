@@ -972,3 +972,24 @@ test("failed jobs count toward rolling user and global budgets and private monit
   await assert.rejects(db.begin(async t=>{await t.unsafe("set local role "+role);await t.unsafe("select * from film."+table)}),{code:"42501"})
  }
 })
+test("public proof exhaustion preserves a bounded authenticated recovery reserve",async()=>{
+ await db`delete from film.toss_rate`
+ const c=tossClient(995),opts={source:uuid(),limits:{minute:2,hour:10,userMinute:5,verifiedMinute:5}}
+ const token=(await c.run(opts)).session
+ await assert.rejects(tossSync(db,async()=>{throw Error("offline")},pepper,catalog,{referrer:"SANDBOX",authorizationCode:uuid()},opts),/offline/)
+ await assert.rejects(c.run(opts),{status:429})
+ await assert.rejects(c.run({...opts,token:token+"x"},uuid()),{status:401})
+ assert.equal((await c.run({...opts,token},uuid())).balance,11)
+})
+test("deleting during a running generation cancels output and returns exactly one film",async()=>{
+ const a=u(),uid=a.id,id=uuid()
+ await init(a);await reserve(db,uid,id,quota)
+ await db`update film.jobs set state='queued' where id=${id}`
+ const png=await sharp({create:{width:16,height:16,channels:3,background:"white"}}).png().toBuffer()
+ const {requestDeletion}=await import("../supabase/functions/kkeujeok-api/lifecycle.mjs")
+ await runJob(db,bucket,{uid,id},async()=>{await requestDeletion(db,uid);return {png}})
+ assert.equal(data.has(uid+"/"+id+".png"),false)
+ assert.equal((await db`select count(*)::int n from film.ledger where event='release' and ref=${id}`)[0].n,1)
+ await edgeClean(db,bucket);await erasePending(db,async()=>{})
+ assert.ok((await db`select erased_at from film.accounts where uid=${uid}`)[0].erased_at)
+})

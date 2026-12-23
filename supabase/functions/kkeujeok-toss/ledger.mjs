@@ -42,7 +42,7 @@ export async function sync(
     );
   // Burn each code before exchanging it, even on ambiguous provider failure.
   // A legitimate retrial must obtain a new code. Origin is not authentication.
-  if (token) check(await session(db, secret, token, action === "delete"), 401);
+  if (token) check(await session(db, secret, token), 401);
   const [{ started }] = await db`select clock_timestamp()::text as started`;
   await consumeLoginProof(
     db,
@@ -64,11 +64,7 @@ export async function sync(
   const digest = (value) => fingerprint(secret, value);
   const { hash, uid } = identity(secret, userKey);
   await limitVerifiedUser(db, hash, limits);
-  if (token)
-    check(
-      (await session(db, secret, token, action === "delete"))?.id === uid,
-      403,
-    );
+  if (token) check((await session(db, secret, token))?.id === uid, 403);
   if (action === "delete") {
     check(token && !orderId, 403);
     await request(
@@ -119,7 +115,9 @@ export async function sync(
     if (state.erased_at && !order && !token) {
       await t`update film.accounts set erased_at=null,deletion_requested=null,delete_attempt=null,
          balance=toss_debt,toss_epoch=clock_timestamp() where uid=${uid}`;
-      await t`update film.ledger set delta=delta+${state.toss_debt} where uid=${uid} and event='closed'`;
+      if (state.toss_debt < 0)
+        await t`insert into film.ledger(uid,event,ref,delta)
+        values(${uid},'rejoin-debt',gen_random_uuid()::text,${state.toss_debt})`;
     }
     const [account] =
       await t`select uid from film.accounts where uid=${uid} and deletion_requested is null for update`;

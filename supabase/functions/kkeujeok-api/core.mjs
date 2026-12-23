@@ -180,7 +180,7 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
       if(path==="/me"&&req.method==="GET"){
         await db`update film.jobs set state='expired' where uid=${uid} and state='done' and changed<=now()-interval '7 days'`
         const [job]=await db`select id,state from film.jobs where uid=${uid} and state in ('upload','queued','running','done')`;
-        return json({...a,job,ai:!!generate,play:play?(play.test?"play-test":"production"):null});
+        return json({...a,job,ai:!!generate&&!user.toss,play:play&&!user.toss?(play.test?"play-test":"production"):null});
       }
       if(path==="/reports"&&req.method==="POST"){
         const {job,reason,detail="",thumbnail,sharePreview}=JSON.parse(new TextDecoder().decode(await readBounded(req,90000)));
@@ -194,6 +194,7 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
         check(uuid.test(job)&&["harm","sexual","privacy","hate","other"].includes(reason),400);
         const [r]=await db`insert into film.reports(uid,job,reason,detail,preview_jpeg)
           select uid,id,${reason},${detail.trim()||null},${preview} from film.jobs where id=${job} and uid=${uid} and state in ('done','ack','expired')
+          and exists(select 1 from film.accounts where uid=${uid} and deletion_requested is null for share)
           on conflict(uid,job,reason) do update set reason=excluded.reason returning id`;
         check(r,404);
         return json({receipt:r.id},201);
@@ -205,7 +206,7 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
       }
       const m=path.match(/^\/jobs\/([^/]+)(\/ack)?$/);
       if(!m || !uuid.test(m[1]))return json({error:"not found"},404);
-      const id=m[1], j={uid,id};
+      const id=m[1].toLowerCase(), j={uid,id};
       if(m[2]&&req.method==="POST"){
         const rows=await db`update film.jobs set state='ack',changed=case when state='done' then now() else changed end where uid=${uid} and id=${id}
           and state in ('done','ack') returning id`;

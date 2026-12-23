@@ -1,3 +1,5 @@
+> [최신 보안 검증 보고서](SECURITY-FINAL.md)를 우선 확인하세요. 아래는 이전 단계 기록입니다.
+
 # 끄적 토스 보안 보강 — 사전 검증
 
 기준: feat/toss-miniapp, 292c4eb. 기존 Android 디자인, Sunburst low 프롬프트와

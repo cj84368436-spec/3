@@ -54,16 +54,18 @@ export function reserve(db, uid, id, limits) {
     check(a?.balance > 0, 402);
     const [q] =
       await t`select count(*) filter(where uid=${uid} and created>now()-interval '24 hours') as n,
+ coalesce(sum(ceiling) filter(where uid=${uid} and created>now()-interval '24 hours'),0) as uday,
+ coalesce(sum(ceiling) filter(where uid=${uid}),0) as umonth,
  coalesce(sum(ceiling) filter(where created>now()-interval '24 hours'),0) as day,coalesce(sum(ceiling),0) as month from (
    select uid,created,ceiling from film.jobs union all
-   select null::uuid,created,ceiling from film.erased_costs
+   select uid,created,ceiling from film.erased_costs
  ) costs where created>now()-interval '31 days'`;
-    const { unit, day, month, perUser } = limits;
+    const { unit, day, month, perUser, userDay=unit*perUser, userMonth=unit*perUser*31 } = limits;
     check(
-      [unit, day, month, perUser].every(
+      [unit, day, month, perUser,userDay,userMonth].every(
         (x) => Number.isSafeInteger(x) && x > 0,
       ) &&
-        +q.n < perUser &&
+        +q.n < perUser && +q.uday+unit<=userDay && +q.umonth+unit<=userMonth &&
         +q.day + unit <= day &&
         +q.month + unit <= month,
       429,
@@ -76,7 +78,7 @@ export function reserve(db, uid, id, limits) {
 export function settle(db, id, success, usage = null) {
   return db.begin(async (t) => {
     const [j] =
-      await t`update film.jobs set state=${success ? "done" : "failed"},changed=now(),usage=${usage} where id=${id} and (state='running' or (not ${success} and state in ('upload','queued'))) returning uid`;
+      await t`update film.jobs set state=${success ? "done" : "failed"},changed=now(),usage=${usage} where id=${id} and (not ${success} or exists(select from film.accounts a where a.uid=film.jobs.uid and deletion_requested is null)) and (state='running' or (not ${success} and state in ('upload','queued'))) returning uid`;
     if (j)
       await post(
         t,

@@ -1,3 +1,4 @@
+import {monitor} from "./monitor.mjs";
 import {requestDeletion,expireData,erasePending,retrySales} from "./lifecycle.mjs";
 import { check, account, reserve, settle, verify, refund } from "./domain.mjs";
 export const MAX_INPUT = 8 * 1024 * 1024;
@@ -39,30 +40,8 @@ async function readBounded(req, limit) {
   for (const c of chunks) { bytes.set(c, off); off += c.length; }
   return bytes;
 }
-// JPEG SOF header validation only; no server-side decode, resize, or compositing.
-export function validJpeg(b,preview=false) {
-  if (b.length < 12 || b[0] !== 255 || b[1] !== 216 ||
-      b[b.length-2] !== 255 || b[b.length-1] !== 217) return false;
-  let p=2;
-  while (p+4 <= b.length) {
-    if (b[p++] !== 255) return false;
-    while (b[p] === 255) p++;
-    const marker=b[p++];
-    if (preview && (marker===254 || (marker>=225 && marker<=239))) return false;
-    if (marker === 218 || marker === 217) return false;
-    if (p+2 > b.length) return false;
-    const len=b[p]*256+b[p+1];
-    if (len<2 || p+len>b.length) return false;
-    if ([192,193,194,195,197,198,199,201,202,203,205,206,207].includes(marker)) {
-      if (len<8) return false;
-      const h=b[p+3]*256+b[p+4], w=b[p+5]*256+b[p+6];
-      if(preview)return h>0 && h<=512 && w===256;
-      return h>0 && w>0 && h<=1536 && w<=1536;
-    }
-    p+=len;
-  }
-  return false;
-}
+import {validJpeg} from "./jpeg.mjs";
+export {validJpeg};
 export function validPng(b) {
   if (!(b instanceof Uint8Array) || b.length<33 || b.length>MAX_OUTPUT) return false;
   if (![137,80,78,71,13,10,26,10].every((x,i)=>b[i]===x) ||
@@ -77,14 +56,20 @@ export async function clean(db, bucket) {
   await expireData(db);
   const rows=await db`select * from film.jobs where
     (not original_removed and state in ('done','failed','ack','expired')) or
-    (not result_removed and state in ('ack','failed','expired')) order by changed limit 25`;
+    (not result_removed and state in ('ack','failed','expired')) order by cleanup_attempt nulls first,changed limit 25`;
   for (const j of rows) {
     const both=j.state!=="done";
+    await db`update film.jobs set cleanup_attempt=now() where id=${j.id}`;
     try{await unwrap(bucket.remove(both?[original(j),result(j)]:[original(j)]));
     await db`update film.jobs set original_removed=true,
       result_removed=case when ${both} then true else result_removed end
       where id=${j.id}`;}catch{failures++;console.error("storage cleanup deferred")}
   }
+  // Storage metadata is read-only. Delete bytes through the Storage API, even
+  // when the watchdog already marked the row clean or erasure removed it.
+  const orphans=await db`select name from film.orphan_paths()`;
+  if(orphans.length)try{await unwrap(bucket.remove(orphans.map(o=>o.name)))}catch{failures++}
+  await db`update film.maintenance_health set storage_failures=${failures} where singleton`;
   return failures;
 }
 // Each job may start the billed provider call only once. A killed worker is never retried.
@@ -100,14 +85,22 @@ export async function runJob(db,bucket,j,generate) {
     const generated=await generate(image);
     usage=generated.usage ?? null;
     check(validPng(generated.png));
+    // A watchdog or deletion may have won while the provider was running.
+    const [live]=await db`select 1 from film.jobs j join film.accounts a using(uid)
+       where j.id=${j.id} and j.uid=${j.uid} and j.state='running' and a.deletion_requested is null`;
+    check(live);
     await unwrap(bucket.upload(result(j),generated.png,{contentType:"image/png"}));
     if (!(await settle(db,j.id,true,usage))) {
       // Watchdog already refunded this job. Discard late output instead of recharging.
+      await db`update film.jobs set result_removed=false where id=${j.id}`;
       await unwrap(bucket.remove([result(j)]));
+      await db`update film.jobs set result_removed=true where id=${j.id}`;
+      await settle(db,j.id,false,usage);
     }
   } catch {
     // If database is unavailable here, independent SQL watchdog restores once it recovers.
     await settle(db,j.id,false,usage).catch(()=>{});
+    await db`update film.jobs set result_removed=false where id=${j.id} and state in ('expired','failed','ack')`.catch(()=>{});
   } finally {
     try {
       await unwrap(bucket.remove([original(j)]));
@@ -136,12 +129,13 @@ export async function reconcile(db,play) {
     }
   }
 }
-export function createHandler({db,auth,bucket,config,quota,generate,play,defer,recent,removeUser}) {
+export function createHandler({db,auth,bucket,config,quota,generate,play,defer,recent,removeUser,monitorKey=""}) {
   return async (req)=>{
     try {
       if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
       // Hosted gateway preserves /kkeujeok-api; local tests may use bare paths.
       const path=new URL(req.url).pathname.replace(/^\/(?:functions\/v1\/)?kkeujeok-api(?=\/|$)/,"") || "/";
+      if(path==="/monitor"&&req.method==="GET")return await monitor(db,req,monitorKey,quota)
       if(path==="/maintenance"&&req.method==="POST"){
         const secret=req.headers.get("x-kkeujeok-maintenance");
         check(secret && /^[a-f0-9]{64}$/.test(secret),401);
@@ -177,11 +171,12 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
       if(path==="/account/delete"&&req.method==="POST"){
         const body=JSON.parse(new TextDecoder().decode(await readBounded(req,512)));
         check(body.confirm==="DELETE"&&body.uid===uid,400);
-        check(removeUser&&recent&&await recent(jwt,uid),403);
+        check(!user.toss&&removeUser&&recent&&await recent(jwt,uid),403);
         await requestDeletion(db,uid);
         return json({status:"requested"},202);
       }
-      const a=await account(db,user,conf.claim_pepper);
+      const a=user.toss?{balance:user.balance}:await account(db,user,conf.claim_pepper);
+      if(user.toss)check(!path.startsWith("/play"),403);
       if(path==="/me"&&req.method==="GET"){
         await db`update film.jobs set state='expired' where uid=${uid} and state='done' and changed<=now()-interval '7 days'`
         const [job]=await db`select id,state from film.jobs where uid=${uid} and state in ('upload','queued','running','done')`;
@@ -228,7 +223,7 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
         return new Response(png,{headers:{...cors,"Content-Type":"image/png"}});
       }
       if(!m[2]&&req.method==="POST"){
-        check(generate,503);
+        check(generate&&!user.toss,503);
         check(req.headers.get("x-consent")==="transfer-v2"&&req.headers.get("content-type")?.split(";")[0]==="image/jpeg",400);
         const bytes=await readBounded(req,MAX_INPUT);
         check(validJpeg(bytes),400);
@@ -237,7 +232,10 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
             await unwrap(bucket.upload(original(j),bytes,{contentType:"image/jpeg"}));
             const rows=await db`update film.jobs set state='queued',changed=now() where id=${id} and state='upload' returning id`;
             if(rows.length)defer(runJob(db,bucket,j,generate));
-            else await unwrap(bucket.remove([original(j)]));
+            else {
+              await db`update film.jobs set original_removed=false where id=${id}`;
+              await unwrap(bucket.remove([original(j)]));
+            }
           } catch(e) {
             await settle(db,id,false).catch(()=>{});
             throw e;

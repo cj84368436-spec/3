@@ -1,3 +1,4 @@
+import {purchases,applyRefund} from "../kkeujeok-toss/refunds.mjs";
 import {monitor} from "./monitor.mjs";
 import {requestDeletion,expireData,erasePending,retrySales} from "./lifecycle.mjs";
 import { check, account, reserve, settle, verify, refund } from "./domain.mjs";
@@ -166,6 +167,14 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
       check(jwt,401);
       const user=await auth(jwt);
       check(user,401);
+      if(path==="/refunds"){
+        check(user.toss,403)
+        if(req.method==="GET")return json({orders:await purchases(db,user.id)})
+        check(req.method==="POST"&&req.headers.get("content-type")?.split(";")[0]==="application/json",400)
+        const body=JSON.parse(new TextDecoder().decode(await readBounded(req,512)))
+        const receipt=await applyRefund(db,user.id,body)
+        return json(receipt,receipt.status==="review"?202:200)
+      }
       const conf=await config();
       const uid=user.id;
       if(path==="/account/delete"&&req.method==="POST"){

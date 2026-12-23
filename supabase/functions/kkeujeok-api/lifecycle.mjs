@@ -29,7 +29,7 @@ export async function erasePending(db,removeUser) {
      await t`insert into film.erased_costs(created,ceiling,uid) select created,ceiling,uid from film.jobs
        where uid=${uid} and created>now()-interval '31 days'`
      await t`delete from film.jobs where uid=${uid}`
-     await t`delete from film.ledger where uid=${uid} and event not in ('play','refund','toss-buy','toss-refund')`
+     await t`delete from film.ledger where uid=${uid} and event not in ('play','refund','toss-buy','toss-refund','toss-partial')`
      await t`insert into film.ledger(uid,event,ref,delta)
        select uid,'closed',uid::text,-sum(delta) from film.ledger where uid=${uid}
        group by uid having sum(delta)<>0 on conflict do nothing`
@@ -59,7 +59,8 @@ export async function expireData(db) {
      and not exists(select from film.sales s where s.uid=a.uid and
        greatest(s.created,s.refunded_at)>now()-interval '5 years')
      and not exists(select from film.ledger l where l.uid=a.uid
-       and l.event in ('toss-buy','toss-refund') and l.created>now()-interval '5 years')
+       and l.event in ('toss-buy','toss-refund','toss-partial') and l.created>now()-interval '5 years')
+     and not exists(select from film.refund_cases c join film.toss_lots b on b.id=c.lot where b.uid=a.uid and c.status='review')
      limit 50 for update skip locked`
    for(const {uid} of ids){
     await t`delete from film.sales where uid=${uid}`

@@ -144,14 +144,27 @@ export async function sync(
       const sale = rows.find((r) => r.event === "toss-buy");
       // Both paid and refunded responses must agree with the immutable sold quantity.
       check(!sale || sale.delta === amount, 403);
-      if (order.status === "REFUNDED")
-        await post("toss-refund", ref, -(sale?.delta ?? 0));
-      else {
+      if (order.status === "REFUNDED") {
+        // The provider exposes full-order status only. Deduct the difference
+        // if a separately verified partial adjustment was already posted.
+        const [lot] =
+          await t`select id,recovered from film.toss_lots where ref=${ref} and uid=${uid} for update`;
+        check(!sale || lot);
+        const remaining = lot ? amount - lot.recovered : 0;
+        await post("toss-refund", ref, -remaining);
+        if (lot) {
+          await t`update film.toss_lots set recovered=units where id=${lot.id}`;
+          await t`update film.refund_cases set status='confirmed',resolved=now(),units=${remaining}
+            where lot=${lot.id} and status='review' and ${remaining}>0`;
+        }
+      } else {
         check(
           !rows.some((r) => r.event === "toss-refund") &&
             (!sale || sale.delta === amount),
         );
         await post("toss-buy", ref, amount);
+        if (!sale)
+          await t`insert into film.toss_lots(uid,ref,units) values(${uid},${ref},${amount})`;
       }
     }
     if (order)

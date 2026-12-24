@@ -1,3 +1,4 @@
+import { Policy, Terms, Refunds } from "./Refunds";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { TDSMobileProvider, Button } from "@toss/tds-mobile";
@@ -13,6 +14,9 @@ import {
   demo,
   scope,
   login,
+  restore,
+  withdraw,
+  report,
   shop,
   packs,
   pick,
@@ -21,14 +25,28 @@ import {
 } from "./bridge";
 import "./style.css";
 
-type Entry = { id: number; memo: string; weather: string; paper: string };
+type Entry = {
+  job?: string;
+  id: number;
+  memo: string;
+  weather: string;
+  paper: string;
+};
 type Diary = {
   entries: Entry[];
   film: number;
   orders: string[];
   pending?: number;
 };
-type Page = "home" | "check" | "busy" | "detail" | "diary" | "shop" | "delete";
+type Page =
+  | "settings"
+  | "home"
+  | "check"
+  | "busy"
+  | "detail"
+  | "diary"
+  | "shop"
+  | "delete";
 function Calendar({
   entries,
   open,
@@ -86,6 +104,12 @@ function App() {
   const [page, go] = useState<Page>("home"),
     [note, msg] = useState(""),
     [photo, preview] = useState("");
+  const [section, sectionTo] = useState<"terms" | "policy" | "apply">("terms");
+  function settings(tab: typeof section) {
+    sectionTo(tab);
+    preview("");
+    go("settings");
+  }
   const [cal, toggle] = useState(false),
     [entry, edit] = useState<Entry>();
   const [data, set] = useState<Diary>({ entries: [], film: 1, orders: [] });
@@ -95,6 +119,7 @@ function App() {
   const [ready, enable] = useState(false),
     [working, lock] = useState(false);
   const [store, connect] = useState<Awaited<ReturnType<typeof shop>>>();
+  const [confirmExit, askExit] = useState(false);
   const [balance, account] = useState<number>();
   function save(d: Diary) {
     try {
@@ -139,12 +164,36 @@ function App() {
           if (d.pending) go("busy");
         }
         enable(true);
+        if (demo)
+          void restore(account, grant).catch(() =>
+            msg("필름을 다시 확인해 주세요."),
+          );
       })
       .catch(() =>
         msg("사용자 정보를 확인할 수 없어요. 토스에서 다시 열어 주세요."),
       );
     return off;
   }, []);
+  useEffect(() => {
+    function resume() {
+      if (ready && !document.hidden)
+        void restore(account, grant).catch(() =>
+          msg("결제를 다시 확인해 주세요."),
+        );
+    }
+    const expired = () => {
+      account(undefined);
+      askExit(false);
+    };
+    window.addEventListener("kkeujeok:expired", expired);
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.removeEventListener("kkeujeok:expired", expired);
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [ready]);
   const handler = useRef(back);
   handler.current = back;
   useEffect(() => {
@@ -231,7 +280,7 @@ function App() {
       save({ ...d, film: d.film + pack.n, orders: [...d.orders, id] })
     );
   }
-  const show = balance ?? data.film;
+  const show = Math.max(0, balance ?? data.film);
   const diary = () => {
     preview("");
     go("diary");
@@ -261,15 +310,21 @@ function App() {
           끄적
           <Icon name="line" size={60} blue />
         </strong>
-        <button
-          aria-label="홈"
-          onClick={() => {
-            preview("");
-            go("home");
-          }}
-        >
-          <Icon name="camera" />
-        </button>
+        {page === "home" ? (
+          <button aria-label="설정" onClick={() => settings("terms")}>
+            <Icon name="settings" />
+          </button>
+        ) : (
+          <button
+            aria-label="홈"
+            onClick={() => {
+              preview("");
+              go("home");
+            }}
+          >
+            <Icon name="camera" />
+          </button>
+        )}
       </header>
       {note && <p role="alert">{note}</p>}
       {page === "home" && (
@@ -372,6 +427,19 @@ function App() {
       )}
       {page === "detail" && entry && (
         <>
+          {entry.job && balance !== undefined && (
+            <button
+              disabled={working}
+              onClick={() =>
+                run(async () => {
+                  await report(entry.job!, "other");
+                  msg("신고를 접수했어요.");
+                }, "신고를 접수하지 못했어요.")
+              }
+            >
+              AI 그림 신고
+            </button>
+          )}
           <div ref={sheet} className="sheet">
             <h2>
               {new Date(entry.id).toLocaleDateString("ko-KR")} {entry.weather}
@@ -459,6 +527,41 @@ function App() {
           </button>
         </>
       )}
+      {page === "settings" && (
+        <>
+          <h2>설정</h2>
+          <nav className="rule-tabs" aria-label="설정 메뉴">
+            <button
+              aria-pressed={section === "terms"}
+              onClick={() => sectionTo("terms")}
+            >
+              이용약관
+            </button>
+            <button
+              aria-pressed={section === "policy"}
+              onClick={() => sectionTo("policy")}
+            >
+              환불 규정
+            </button>
+            <button
+              aria-pressed={section === "apply"}
+              onClick={() => sectionTo("apply")}
+            >
+              환불 신청
+            </button>
+          </nav>
+          {section === "terms" ? (
+            <Terms />
+          ) : section === "policy" ? (
+            <Policy />
+          ) : (
+            <Refunds
+              connected={!demo && balance !== undefined}
+              login={() => go("shop")}
+            />
+          )}
+        </>
+      )}
       {page === "shop" && (
         <>
           <h2>필름 {show}장</h2>
@@ -466,6 +569,12 @@ function App() {
             사진 한 장을 그림일기로 남겨요.
             <br />첫 필름 1장은 무료예요. 구매한 필름은 만료되지 않아요.
           </p>
+          {balance !== undefined && balance < 0 && (
+            <p role="status">
+              환불 후 사용분 {-balance}장 정산이 남아 있어요. 다음 구매 시 이
+              수량이 먼저 차감돼요.
+            </p>
+          )}
           <small>
             {demo
               ? "모의 결제 전용 · 실제 청구 없음"
@@ -480,13 +589,29 @@ function App() {
                   run(async () => {
                     const b = await login();
                     if (demo) connect(await shop(grant));
-                    else account(b);
+                    else {
+                      account(b);
+                      await restore(account, grant);
+                    }
                   }, "로그인을 마치지 못했어요. 다시 시도해 주세요.")
                 }
               >
                 토스로 로그인
               </Button>
             )}
+          <section className="rules checkout">
+            <p>
+              미사용 유료 필름은 법정 기간 내 전액, 일부 사용 시 법적으로 환불
+              가능한 미사용분만 환불해요. 전부 정상 사용하면 법정 요건에 따라
+              단순 변심 환불이 제한될 수 있어요. 무료·보상 필름은 현금 환불
+              대상이 아니에요. 법정 예외는 보장해요.
+            </p>
+            <details>
+              <summary>결제 전 환불 규정 보기</summary>
+              <Policy />
+            </details>
+            <button onClick={() => settings("apply")}>환불 신청</button>
+          </section>
           {packs.map((p) => {
             const item = store?.products.find((i) => i.sku === p.sku);
             return (
@@ -505,6 +630,63 @@ function App() {
               </button>
             );
           })}
+          {balance !== undefined && !demo && (
+            <>
+              <button
+                disabled={working}
+                onClick={() =>
+                  run(
+                    () => restore(account, grant),
+                    "주문을 확인하지 못했어요.",
+                  )
+                }
+              >
+                구매 내역 다시 확인
+              </button>
+              {!confirmExit ? (
+                <button onClick={() => askExit(true)}>회원탈퇴</button>
+              ) : (
+                <>
+                  <p>
+                    탈퇴하면 이 기기의 일기를 복구할 수 없어요. 남은 유료 필름은
+                    환불 신청에서 확인해 주세요. 탈퇴해도 법정 환불 권리는
+                    유지돼요.
+                  </p>
+                  <button disabled={working} onClick={() => askExit(false)}>
+                    취소
+                  </button>
+                  <button
+                    disabled={working}
+                    onClick={() =>
+                      run(async () => {
+                        await withdraw();
+                        localStorage.removeItem(key.current);
+                        current.current = { entries: [], orders: [], film: 0 };
+                        set(current.current);
+                        edit(undefined);
+                        preview("");
+                        account(undefined);
+                        askExit(false);
+                        go("home");
+                      }, "탈퇴를 완료하지 못했어요. 다시 로그인해 주세요.")
+                    }
+                  >
+                    탈퇴 확정
+                  </button>
+                </>
+              )}
+            </>
+          )}
+          <details>
+            <summary>개인정보와 사진 처리 안내</summary>
+            <p>
+              체험판은 사진을 외부에 보내지 않아요. 일기와 메모는 이 기기에만
+              저장돼요. 로그인 시 가명 식별자와 필름 내역을 이용해 잔액을
+              확인해요. 탈퇴 시 세션을 폐기하고 사진과 계정 정보를 정리해요.
+              무료 지급 방지 기록은 탈퇴 후 90일, 거래 기록은 5년까지 보관해요.
+              국외 이전 동의 전에는 사진 변환이 잠겨 있어요.
+            </p>
+          </details>
           <button onClick={() => run(shareApp, "공유를 마치지 못했어요.")}>
             끄적 공유하기
           </button>

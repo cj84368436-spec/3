@@ -266,3 +266,50 @@ main textarea {
     font-size: 20px;
   }
 }
+.rules {
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.rules h3,
+.rules h4 {
+  margin: 6px 0;
+}
+.rules p {
+  margin: 0 0 12px;
+  line-height: 1.65;
+}
+.rules article {
+  padding: 14px 0;
+  border-top: 1px solid var(--sky);
+}
+.rule-tabs button,
+.rules button,
+.rules select,
+.rules summary {
+  font-size: 19px;
+}
+.rules select {
+  width: 100%;
+  font: 15px system-ui;
+}
+.rule-tabs [aria-pressed="true"] {
+  background: var(--sky);
+  border-radius: 24px;
+}
+.rule-tabs button {
+  flex: 1;
+  padding: 3px;
+}
+.checkout summary {
+  cursor: pointer;
+  line-height: 44px;
+}
+.checkout > button {
+  color: #345b86;
+  text-decoration: underline;
+}
+.checkout {
+  border-top: 1px solid var(--sky);
+  padding-top: 12px;
+}

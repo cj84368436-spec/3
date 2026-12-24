@@ -9,6 +9,7 @@ export function partner(http: Deno.HttpClient) {
     path:
       | "user/oauth2/generate-token"
       | "user/oauth2/login-me"
+      | "user/oauth2/access/remove-by-access-token"
       | "order/get-order-status",
     body?: unknown,
     headers: Record<string, string> = {},

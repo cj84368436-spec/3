@@ -1,5 +1,7 @@
+import { reconcile } from "./reconcile";
 import {
   appLogin,
+  IAP,
   fetchAlbumPhotos,
   openCamera,
   saveBase64Data,
@@ -69,28 +71,105 @@ export async function shareApp() {
   const url = await getTossShareLink("intoss://kkeujeok");
   await share({ message: "끄적에서 사진을 그림일기로 남겨 보세요. " + url });
 }
-export async function login() {
-  const proof = await appLogin();
-  if (!proof.authorizationCode) throw Error();
-  if (demo) return;
-  // Disabled unless an isolated test project has been explicitly configured.
-  const endpoint = import.meta.env.VITE_TOSS_TEST_ENDPOINT;
+const endpoint = import.meta.env.VITE_TOSS_TEST_ENDPOINT;
+let token = "";
+async function exchange(path: string, orderId?: string) {
+  const { authorizationCode, referrer } = await appLogin();
   if (
-    proof.referrer !== "SANDBOX" ||
+    !authorizationCode ||
+    referrer !== "SANDBOX" ||
     !/^https:\/\/[a-z0-9]+\.supabase\.co\/functions\/v1\/kkeujeok-toss$/.test(
       endpoint,
-    )
+    ) ||
+    (path && !token)
   )
     throw Error();
-  const res = await fetch(endpoint, {
+  const res = await fetch(endpoint + path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(proof),
+    headers: {
+      "Content-Type": "application/json",
+      ...(path ? { Authorization: "Bearer " + token } : {}),
+    },
+    body: JSON.stringify({ authorizationCode, referrer, orderId }),
     redirect: "error",
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(20000),
   });
+  if (res.status === 401 && path) {
+    token = "";
+    window.dispatchEvent(new Event("kkeujeok:expired"));
+  }
   if (!res.ok) throw Error();
-  return (await res.json()).balance as number;
+  return res.json();
+}
+export async function login() {
+  if (demo) {
+    if (!(await appLogin()).authorizationCode) throw Error();
+    return;
+  }
+  const data = await exchange("");
+  if (
+    !/^ts1_[a-f0-9]{64}$/.test(data.session) ||
+    !Number.isSafeInteger(data.balance)
+  )
+    throw Error();
+  token = data.session;
+  return data.balance as number;
+}
+export async function withdraw() {
+  if (!token || !(await exchange("/delete")).deleted) throw Error();
+  token = "";
+}
+export async function report(job: string, reason: string) {
+  if (!token) throw Error();
+  const res = await fetch(
+    endpoint.replace(/kkeujeok-toss$/, "kkeujeok-api/reports"),
+    {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ job, reason }),
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+    },
+  );
+  if (!res.ok) throw Error();
+}
+let running = false;
+export async function restore(
+  set: (n: number) => void,
+  grant: (id: string, sku: string) => boolean,
+) {
+  if (running || (!demo && !token)) return;
+  running = true;
+  try {
+    if (import.meta.env.DEV && demo) {
+      const mock = await import("@apps-in-toss/devtools/mock");
+      for (const { orderId, sku } of (await mock.IAP.getPendingOrders())
+        .orders) {
+        if (grant(orderId, sku))
+          await mock.IAP.completeProductGrant({ params: { orderId } });
+      }
+      return;
+    }
+    if (
+      !token ||
+      !IAP.getPendingOrders.isSupported() ||
+      !IAP.getCompletedOrRefundedOrders.isSupported()
+    )
+      return;
+    await reconcile(IAP, async ({ orderId }) => {
+      const previous = token;
+      const data = await exchange("/order", orderId);
+      if (!token || previous !== token || !Number.isSafeInteger(data.balance))
+        throw Error();
+      set(data.balance);
+      return data.granted === true;
+    });
+  } finally {
+    running = false;
+  }
 }
 // Import only the simulator for payments. The native payment API is never invoked.
 export async function shop(grant: (order: string, sku: string) => boolean) {
@@ -132,4 +211,41 @@ export async function shop(grant: (order: string, sku: string) => boolean) {
         });
       }),
   };
+}
+
+export interface PurchaseLot {
+  id: string;
+  credited: string;
+  units: number;
+  used: number;
+  reserved: number;
+  remaining: number;
+  recovered: number;
+  legacy: boolean;
+  receipt: string | null;
+  status: "review" | "confirmed" | "closed" | null;
+  reason: string | null;
+}
+export async function refundReview(request?: { lot: string; reason: string }) {
+  if (!token || demo) throw Error();
+  const response = await fetch(
+    endpoint.replace(/kkeujeok-toss$/, "kkeujeok-api/refunds"),
+    {
+      method: request ? "POST" : "GET",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: request ? JSON.stringify(request) : undefined,
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(12000),
+    },
+  );
+  if (response.status === 401) {
+    token = "";
+    window.dispatchEvent(new Event("kkeujeok:expired"));
+  }
+  if (!response.ok) throw Error();
+  return response.json();
 }

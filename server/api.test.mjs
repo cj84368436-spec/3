@@ -45,6 +45,11 @@ before(async () => {
   await db.unsafe(readFileSync("migrations/006_account_and_recovery.sql", "utf8"));
   await db.unsafe(readFileSync("migrations/007_report_review.sql", "utf8"));
   await db.unsafe(readFileSync("migrations/008_film_products.sql", "utf8"));
+  await db.unsafe(readFileSync("migrations/009_toss_security.sql", "utf8"));
+  await db.unsafe("create table storage.objects(bucket_id text,name text,created_at timestamptz default now())");
+  await db.unsafe(readFileSync("migrations/010_toss_release.sql", "utf8"));
+  await db.unsafe(readFileSync("migrations/011_toss_refunds.sql", "utf8"));
+  await db.unsafe("create schema auth; create table auth.sessions(id uuid primary key,user_id uuid not null,created_at timestamptz default now())");
 });
 after(async () => {
   await db.end();
@@ -682,7 +687,8 @@ test('Toss sandbox binds the user and order, grants once and refunds once',async
    assert.equal(headers['x-toss-user-key'],String(userKey))
    return {orderId:body.orderId,status,sku,purchaserMatched}
  }
- const run=(orderId,referrer='SANDBOX')=>sync(db,request,pepper,skus,{authorizationCode:'mock',referrer,orderId})
+ const run=(orderId,referrer='SANDBOX')=>sync(db,request,pepper,skus,{authorizationCode:uuid(),referrer,orderId},
+   {limits:{minute:100,hour:1000,userMinute:50}})
  await assert.rejects(run(undefined,'DEFAULT'))
  assert.equal((await run()).balance,1)
  assert.equal((await run()).balance,1)
@@ -705,4 +711,366 @@ test('Toss sandbox binds the user and order, grants once and refunds once',async
  await run('void')
  status='PURCHASED'
  await assert.rejects(run('void'))
+})
+
+test("Toss rejects replay before provider, untrusted reward fields, oversized bodies and production proof",async()=>{
+ const {sync}=await import("../supabase/functions/kkeujeok-toss/ledger.mjs")
+ const {readLoginRequest}=await import("../supabase/functions/kkeujeok-toss/security.mjs")
+ const skus=new Map([["a","kkeujeok.film.10"],["b","kkeujeok.film.25"]])
+ let calls=0
+ const provider=async path=>{calls++;return path.endsWith("generate-token")?{accessToken:"mock"}:{userKey:555}}
+ const body={authorizationCode:uuid(),referrer:"SANDBOX"}
+ const run=()=>sync(db,provider,pepper,skus,body,{limits:{minute:100,hour:1000,userMinute:50}})
+ const results=await Promise.allSettled([run(),run(),run()])
+ assert.equal(results.filter(r=>r.status==="fulfilled").length,1)
+ assert.equal(results.filter(r=>r.status==="rejected"&&r.reason.status===409).length,2)
+ assert.equal(calls,2)
+ const req=body=>new Request("https://test.invalid",{method:"POST",headers:{"Content-Type":"application/json"},body})
+ assert.deepEqual(await readLoginRequest(req(JSON.stringify(body))),body)
+ await assert.rejects(readLoginRequest(req(JSON.stringify({...body,advertisementComplete:true}))),{status:400})
+ await assert.rejects(readLoginRequest(req(JSON.stringify({...body,referrer:"DEFAULT"}))),{status:403})
+ await assert.rejects(readLoginRequest(req("x".repeat(4097))),{status:413})
+ await assert.rejects(readLoginRequest(req("not json")),{status:400})
+ const code=uuid()
+ const fail=()=>sync(db,async()=>{throw Error("provider unavailable")},pepper,skus,{authorizationCode:code,referrer:"SANDBOX"},{limits:{minute:100,hour:1000,userMinute:50}})
+ await assert.rejects(fail(),/provider unavailable/)
+ await assert.rejects(fail(),{status:409})
+})
+
+test("Toss global rate cap stops provider requests and reward mode is fail closed",async()=>{
+ const {sync}=await import("../supabase/functions/kkeujeok-toss/ledger.mjs")
+ await db`delete from film.toss_rate`
+ const skus=new Map([["a","kkeujeok.film.10"],["b","kkeujeok.film.25"]])
+ let calls=0
+ const provider=async path=>{calls++;return path.endsWith("generate-token")?{accessToken:"mock"}:{userKey:777}}
+ const run=(mode,limit=1)=>sync(db,provider,pepper,skus,{authorizationCode:uuid(),referrer:"SANDBOX"},{welcomeMode:mode,limits:{minute:limit,hour:100,userMinute:10}})
+ assert.equal((await run("disabled")).balance,0)
+ await assert.rejects(run("disabled"),{status:429})
+ await assert.rejects(run("rewarded",100),{status:503})
+ assert.equal(calls,2)
+ assert.equal((await run("free",100)).balance,1)
+ assert.equal((await run("free",100)).balance,1)
+})
+
+test("Toss verified user limit stops order lookup and financial ledger survives deletion",async()=>{
+ const {sync}=await import("../supabase/functions/kkeujeok-toss/ledger.mjs")
+ const {fingerprint}=await import("../supabase/functions/kkeujeok-toss/security.mjs")
+ const skus=new Map([["a","kkeujeok.film.10"],["b","kkeujeok.film.25"]]),userKey=988
+ let lookups=0
+ const provider=async(path,body)=>{
+   if(path.endsWith("generate-token"))return {accessToken:"mock"}
+   if(path.endsWith("login-me"))return {userKey}
+   lookups++;return {orderId:body.orderId,sku:"a",status:"PURCHASED",purchaserMatched:true}
+ }
+ const run=orderId=>sync(db,provider,pepper,skus,{authorizationCode:uuid(),referrer:"SANDBOX",orderId},{limits:{minute:100,hour:1000,userMinute:1}})
+ const order=uuid()
+ assert.equal((await run(order)).balance,11)
+ await assert.rejects(run(uuid()),{status:429})
+ assert.equal(lookups,1)
+ const ref=fingerprint(pepper,"order:"+order)
+ const [{uid}]=await db`select uid from film.ledger where ref=${ref} and event='toss-buy'`
+ const {requestDeletion,expireData}=await import("../supabase/functions/kkeujeok-api/lifecycle.mjs")
+ await requestDeletion(db,uid)
+ await erasePending(db,async()=>{})
+ assert.equal((await db`select count(*)::int as n from film.ledger where ref=${ref} and event='toss-buy'`)[0].n,1)
+ await db`update film.accounts set erased_at=now()-interval '100 days' where uid=${uid}`
+ await expireData(db)
+ assert.equal((await db`select count(*)::int as n from film.accounts where uid=${uid}`)[0].n,1)
+})
+
+test("security monitor counters are private, report a stale heartbeat and update on actual maintenance",async()=>{
+ await db`update film.maintenance_health set last_success=now()-interval '16 minutes' where singleton`
+ const health=async()=>(await db`select film.security_health() as value`)[0].value
+ assert.equal((await health()).heartbeat_stale,true)
+ for(const role of ["anon","authenticated"]){
+   await assert.rejects(db.begin(async t=>{await t.unsafe("set local role "+role);await t`select film.security_health()`}),{code:"42501"})
+   for(const table of ["toss_login_proofs","toss_rate","maintenance_health"])
+     await assert.rejects(db.begin(async t=>{await t.unsafe("set local role "+role);await t.unsafe("select * from film."+table)}),{code:"42501"})
+ }
+ const ticket=(uuid()+uuid()).replaceAll("-","")
+ await db`update film.edge_config set cron_secret=${ticket},cron_expires=now()+interval '90 seconds'`
+ const res=await createHandler({db,bucket})(new Request("https://test.invalid/maintenance",{method:"POST",headers:{"x-kkeujeok-maintenance":ticket}}))
+ assert.equal(res.status,200)
+ assert.equal((await health()).heartbeat_stale,false)
+ assert.equal((await health()).consecutive_failures,0)
+})
+
+test("a previously valid JWT cannot access a deleted session or another user's session",async()=>{
+ const {authenticatedUser,recentlyReauthenticated}=await import("../supabase/functions/kkeujeok-api/auth-session.mjs")
+ const a=u(),b=u(),sid=uuid()
+ const token=claims=>["mock",Buffer.from(JSON.stringify(claims)).toString("base64url"),"mock"].join(".")
+ const good=token({sub:a.id,session_id:sid,amr:[{method:"otp"}]})
+ const wrong=token({sub:b.id,session_id:sid,amr:[{method:"otp"}]})
+ await db`insert into auth.sessions(id,user_id) values(${sid},${a.id})`
+ assert.deepEqual(await authenticatedUser(db,async()=>a,good),a)
+ assert.equal(await authenticatedUser(db,async()=>b,wrong),null)
+ assert.equal(await authenticatedUser(db,async()=>null,good),null)
+ assert.equal(await authenticatedUser(db,async()=>a,"not a JWT"),null)
+ assert.equal(await recentlyReauthenticated(db,good,a.id),true)
+ await db`update auth.sessions set created_at=now()-interval '11 minutes' where id=${sid}`
+ assert.equal(await recentlyReauthenticated(db,good,a.id),false)
+ await db`delete from auth.sessions where id=${sid}`
+ assert.equal(await authenticatedUser(db,async()=>a,good),null)
+ assert.equal(await recentlyReauthenticated(db,good,a.id),false)
+})
+
+test("maintenance reflects processing failure rather than falsely recording success",async()=>{
+ const a=u(),id=await done(a)
+ await db`update film.accounts set deletion_requested=now() where uid=${a.id}`
+ await db`update film.jobs set original_removed=true,result_removed=true,state='expired' where id=${id}`
+ const [{last_success:before}]=await db`select last_success from film.maintenance_health`
+ const ticket=(uuid()+uuid()).replaceAll("-","")
+ await db`update film.edge_config set cron_secret=${ticket},cron_expires=now()+interval '90 seconds'`
+ const handler=createHandler({db,bucket,removeUser:async()=>{throw Error("simulated cleanup outage")}})
+ const res=await handler(new Request("https://test.invalid/maintenance",{method:"POST",headers:{"x-kkeujeok-maintenance":ticket}}))
+ assert.equal(res.status,503)
+ const [row]=await db`select last_success,consecutive_failures,last_failures from film.maintenance_health`
+ assert.equal(+row.last_success,+before)
+ assert.ok(row.consecutive_failures>=1&&row.last_failures>=1)
+})
+
+import {sync as tossSync} from "../supabase/functions/kkeujeok-toss/ledger.mjs"
+import {session,unlink} from "../supabase/functions/kkeujeok-toss/sessions.mjs"
+import {sourceKey} from "../supabase/functions/kkeujeok-toss/security.mjs"
+const catalog=new Map([["small","kkeujeok.film.10"],["large","kkeujeok.film.25"]])
+function tossClient(userKey){
+ const state={userKey,orders:0,sku:"small",status:"PAYMENT_COMPLETED",matched:true}
+ const provider=async(path,body)=>{
+   if(path.endsWith("generate-token"))return {accessToken:"test"}
+   if(path.endsWith("login-me"))return {userKey:state.userKey}
+   if(path.endsWith("remove-by-access-token"))return {}
+   state.orders++
+   if(state.offline)throw Error("offline")
+   return {orderId:state.wrong?"mismatch":body.orderId,sku:state.sku,status:state.status,purchaserMatched:state.matched}
+ }
+ return {state,run:(options={},orderId)=>tossSync(db,provider,pepper,catalog,{authorizationCode:uuid(),referrer:"SANDBOX",orderId},{limits:{minute:500,hour:500,userMinute:50},...options})}
+}
+test("preauth isolates bad proofs by trusted hop and retains service and verified caps",async()=>{
+ await db`delete from film.toss_rate`
+ const source=ip=>sourceKey(new Request("https://test.invalid",{headers:{"x-forwarded-for":uuid()+", "+ip}}),pepper,1)
+ assert.throws(()=>sourceKey(new Request("https://test.invalid"),pepper,0))
+ let count=0
+ const fail=()=>tossSync(db,async()=>{count++;throw Error("invalid")},pepper,catalog,
+ {authorizationCode:uuid(),referrer:"SANDBOX"},{source:source("192.0.2.1")})
+ const attempts=await Promise.allSettled(Array.from({length:40},fail))
+ assert.equal(count,5)
+ assert.equal(attempts.filter(a=>a.reason.status===429).length,35)
+ assert.equal((await db`select * from film.toss_rate where scope like 'verified:%'`).length,0)
+ assert.equal((await tossClient(991).run({source:source("192.0.2.2")})).balance,1)
+})
+test("rejected uploads never reserve a film or reach provider, including metadata after SOF",async()=>{
+ const a=u()
+ const src=sharp({create:{width:256,height:256,channels:3,background:"white"}})
+ const jpeg=await src.clone().jpeg().toBuffer()
+ const metadata=await src.clone().withMetadata().jpeg().toBuffer()
+ const sos=jpeg.indexOf(Buffer.from([255,218]))
+ const tagged=Buffer.concat([jpeg.subarray(0,sos),Buffer.from([255,225,0,6,69,120,105,102]),jpeg.subarray(sos)])
+ assert.ok(validJpeg(jpeg,true))
+ let calls=0
+ const handler=createHandler({db,auth:async()=>a,config:async()=>({claim_pepper:pepper}),bucket,quota,generate:async()=>{calls++},defer:()=>{}})
+ for(const body of [metadata,tagged,Buffer.concat([jpeg.subarray(0,sos),jpeg.subarray(-2)]),Buffer.concat([jpeg.subarray(0,-12),jpeg.subarray(-2)]),Buffer.concat([jpeg,jpeg])]){
+   assert.equal(validJpeg(body,true),false)
+   const r=await handler(new Request("https://test.invalid/jobs/"+uuid(),{method:"POST",body,headers:{authorization:"Bearer local","content-type":"image/jpeg","x-consent":"transfer-v2"}}))
+   assert.equal(r.status,400)
+ }
+ assert.equal(calls,0)
+ assert.equal((await init(a)).balance,1)
+})
+test("late write after timeout, failed delete, account erasure and metadata sweep",async()=>{
+ const {requestDeletion}=await import("../supabase/functions/kkeujeok-api/lifecycle.mjs")
+ const png=await sharp({create:{width:16,height:16,channels:3,background:"white"}}).png().toBuffer()
+ for(const erase of [false,true]){
+   const a=u(),uid=a.id,id=uuid(),key=uid+"/"+id+".png"
+   await init(a);await reserve(db,uid,id,quota)
+   await db`update film.jobs set state='queued' where id=${id}`
+   const delayed={...bucket,upload:async(k,v)=>{
+     await db`update film.jobs set changed=now()-interval '4 minutes' where id=${id}`
+     await edgeClean(db,bucket)
+     if(erase){
+       await requestDeletion(db,uid)
+       await erasePending(db,async()=>{})
+       assert.equal((await db`select from film.jobs where id=${id}`).length,0)
+     }
+     await db`insert into storage.objects values('kkeujeok-private',${k},now()-interval '11 minutes')`
+     return bucket.upload(k,v)
+   },remove:async keys=>keys.includes(key)?{error:true}:bucket.remove(keys)}
+   await runJob(db,delayed,{uid,id},async()=>({png}))
+   assert.ok(data.has(key))
+   if(!erase){
+     assert.equal((await db`select result_removed from film.jobs where id=${id}`)[0].result_removed,false)
+     assert.equal((await init(a)).balance,1)
+   }
+   assert.ok(await edgeClean(db,delayed)>0)
+   assert.equal(await edgeClean(db,bucket),0)
+   assert.ok(!data.has(key))
+   await db`delete from storage.objects where name=${key}`
+ }
+})
+test("Toss session and callback authentication, account isolation, deletion and rejoin",async()=>{
+ const client=tossClient(992),basic=uuid(),login=await client.run(),token=login.session
+ const verified=await session(db,pepper,token)
+ assert.ok(verified.toss)
+ assert.equal(await session(db,pepper,token+'x'),null)
+ const api=createHandler({db,auth:t=>session(db,pepper,t),config:async()=>({}),bucket,quota})
+ const get=(path,t)=>api(new Request("https://test.invalid"+path,{headers:{Authorization:"Bearer "+t}}))
+ assert.equal((await get("/me",token)).status,200)
+ assert.equal((await get("/jobs/"+await done(u()),token)).status,404)
+ await assert.rejects(tossClient(993).run({token},uuid()),{status:403})
+ const callback=password=>unlink(db,new Request("https://test.invalid/unlink",{method:"POST",headers:{"content-type":"application/json",authorization:"Basic "+Buffer.from(password).toString("base64")},body:JSON.stringify({userKey:992,referrer:"UNLINK"})}),pepper,basic)
+ await assert.rejects(callback(uuid()),{status:401})
+ assert.ok(await session(db,pepper,token))
+ await callback(basic)
+ assert.equal((await get("/me",token)).status,401)
+ await assert.rejects(client.run(),{status:403})
+ await erasePending(db,async()=>{})
+ const next=await client.run()
+ assert.equal(next.balance,0)
+ await client.run({token:next.session,action:"delete"})
+ assert.equal(await session(db,pepper,next.session),null)
+ await erasePending(db,async()=>{})
+ assert.equal((await client.run()).balance,0)
+})
+test("Toss order recovery after disconnect checks actual status, SKU, purchaser and refund debt",async()=>{
+ const {run,state}=tossClient(994),token=(await run()).session,order=uuid()
+ const sale=()=>run({token},order)
+ for(const field of ["wrong","offline","matched","sku","status"]){
+  const old=state[field]
+  state[field]=field==="matched"?undefined:field==="sku"?"unknown":field==="status"?"ORDER_IN_PROGRESS":true
+  await assert.rejects(sale())
+  state[field]=old
+ }
+ assert.equal((await session(db,pepper,token)).balance,1)
+ await Promise.all([sale(),sale()])
+ const {id}=await session(db,pepper,token)
+ await db`update film.accounts set balance=2 where uid=${id}`
+ state.status="REFUNDED"
+ await Promise.all([sale(),sale()])
+ assert.equal((await session(db,pepper,token)).balance,-8)
+ state.status="PURCHASED"
+ await assert.rejects(sale())
+ assert.equal((await session(db,pepper,token)).balance,-8)
+})
+test("failed jobs count toward rolling user and global budgets and private monitor redacts identity",async()=>{
+ const a=u(),id=uuid()
+ await init(a)
+ const limits={unit:1,perUser:50,day:99999,month:99999,userDay:1,userMonth:1}
+ await reserve(db,a.id,id,limits)
+ await Promise.all([settle(db,id,false),settle(db,id,false)])
+ await assert.rejects(reserve(db,a.id,uuid(),limits),{status:429})
+ await db`update film.jobs set created=now()-interval '2 days' where id=${id}`
+ await assert.rejects(reserve(db,a.id,uuid(),limits),{status:429})
+ await assert.rejects(reserve(db,a.id,uuid(),{...limits,userMonth:500,month:1}),{status:429})
+ const key=uuid(),handler=createHandler({db,monitorKey:key,quota:{unit:1,month:1,day:1}})
+ const poll=k=>handler(new Request("https://test.invalid/monitor",{headers:{"x-monitor-key":k}}))
+ assert.equal((await poll(uuid())).status,401)
+ await db`update film.maintenance_health set last_success=now()-interval '20 minutes',storage_failures=1`
+ await db`insert into film.toss_pending(ref,uid,created) values(${uuid()},${a.id},now()-interval '20 minutes')`
+ const flags=await (await poll(key)).json()
+ assert.deepEqual(Object.keys(flags).sort(),["budget","heartbeat","jobs","payment","storage"])
+ assert.ok(flags.budget&&flags.heartbeat&&flags.storage&&flags.payment)
+ assert.ok(Object.values(flags).every(v=>typeof v==="boolean"))
+ for(const role of ["anon","authenticated"])for(const table of ["toss_sessions","toss_pending"]){
+  await assert.rejects(db.begin(async t=>{await t.unsafe("set local role "+role);await t.unsafe("select * from film."+table)}),{code:"42501"})
+ }
+})
+test("public proof exhaustion preserves a bounded authenticated recovery reserve",async()=>{
+ await db`delete from film.toss_rate`
+ const c=tossClient(995),opts={source:uuid(),limits:{minute:2,hour:10,userMinute:5,verifiedMinute:5}}
+ const token=(await c.run(opts)).session
+ await assert.rejects(tossSync(db,async()=>{throw Error("offline")},pepper,catalog,{referrer:"SANDBOX",authorizationCode:uuid()},opts),/offline/)
+ await assert.rejects(c.run(opts),{status:429})
+ await assert.rejects(c.run({...opts,token:token+"x"},uuid()),{status:401})
+ assert.equal((await c.run({...opts,token},uuid())).balance,11)
+})
+test("deleting during a running generation cancels output and returns exactly one film",async()=>{
+ const a=u(),uid=a.id,id=uuid()
+ await init(a);await reserve(db,uid,id,quota)
+ await db`update film.jobs set state='queued' where id=${id}`
+ const png=await sharp({create:{width:16,height:16,channels:3,background:"white"}}).png().toBuffer()
+ const {requestDeletion}=await import("../supabase/functions/kkeujeok-api/lifecycle.mjs")
+ await runJob(db,bucket,{uid,id},async()=>{await requestDeletion(db,uid);return {png}})
+ assert.equal(data.has(uid+"/"+id+".png"),false)
+ assert.equal((await db`select count(*)::int n from film.ledger where event='release' and ref=${id}`)[0].n,1)
+ await edgeClean(db,bucket);await erasePending(db,async()=>{})
+ assert.ok((await db`select erased_at from film.accounts where uid=${uid}`)[0].erased_at)
+})
+
+import {purchases,applyRefund} from "../supabase/functions/kkeujeok-toss/refunds.mjs"
+const refundLimits={unit:1,perUser:100,day:1000000,month:1000000}
+async function useFilm(uid,outcome=true){
+ const id=uuid()
+ await reserve(db,uid,id,refundLimits)
+ await db`update film.jobs set state='running' where id=${id}`
+ if(outcome==="timeout"){
+  await db`update film.jobs set changed=now()-interval '5 minutes' where id=${id}`
+  await db`select film.recover_stale_jobs()`
+  assert.equal(await settle(db,id,true),false)
+ }else{
+  assert.equal(await settle(db,id,outcome),true)
+  await db`update film.jobs set state='ack' where id=${id} and state='done'`
+ }
+}
+test("Toss lot allocation: free first, FIFO, failures and SQL watchdog release the exact lot",async()=>{
+ const {run,state}=tossClient(2001)
+ const {session:token}=await run()
+ const {id}=await session(db,pepper,token)
+ assert.deepEqual([...(await purchases(db,id))],[])
+ await run({token},uuid())
+ state.sku="large";await run({token},uuid())
+ const amounts=async()=>[...(await purchases(db,id))].map(x=>[x.units,x.used,x.remaining,x.reserved])
+ await useFilm(id)
+ assert.deepEqual(await amounts(),[[25,0,25,0],[10,0,10,0]])
+ await useFilm(id,false);await useFilm(id,'timeout')
+ assert.deepEqual(await amounts(),[[25,0,25,0],[10,0,10,0]])
+ for(let i=0;i<11;i++)await useFilm(id)
+ assert.deepEqual(await amounts(),[[25,1,24,0],[10,10,0,0]])
+ const [,old]=await purchases(db,id)
+ assert.equal((await applyRefund(db,id,{lot:old.id,reason:'defect'})).status,'review')
+})
+test("Toss review: IDOR, forged cash amounts, concurrent requests, partial reconciliation then full refund",async()=>{
+ const {run,state}=tossClient(2002),order=uuid()
+ const {session:token}=await run()
+ const {id}=await session(db,pepper,token)
+ await run({token},order)
+ await useFilm(id);await useFilm(id);await useFilm(id)
+ const [lot]=await purchases(db,id)
+ assert.equal(lot.remaining,8)
+ const api=createHandler({db,auth:t=>session(db,pepper,t)})
+ const post=(token,body)=>api(new Request("https://test.invalid/refunds",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify(body)}))
+ const body={lot:lot.id,reason:"partial"}
+ assert.equal((await post("bad",body)).status,401)
+ assert.equal((await post((await tossClient(2003).run()).session,body)).status,404)
+ assert.equal((await post(token,{...body,paid_won:1900})).status,400)
+ assert.equal((await post(token,{...body,lot:[lot.id]})).status,400)
+ const [a,b]=await Promise.all([post(token,body),post(token,body)])
+ assert.equal(a.status,202)
+ const receipt=(await a.json()).id
+ assert.equal((await b.json()).id,receipt)
+ assert.equal((await session(db,pepper,token)).balance,8)
+ const evidence='a'.repeat(64)
+ const record=async n=>(await db`select film.record_partial(${receipt},${n},1520,${evidence}) ok`)[0].ok
+ await assert.rejects(record(9))
+ assert.equal(await record(8),true)
+ assert.equal(await record(8),false)
+ assert.equal((await session(db,pepper,token)).balance,0)
+ state.status='REFUNDED'
+ await Promise.all([run({token},order),run({token},order)])
+ assert.equal((await session(db,pepper,token)).balance,-2)
+ assert.equal((await purchases(db,id))[0].recovered,10)
+ assert.equal((await applyRefund(db,id,body)).status,'refunded')
+})
+test("closure review includes unused paid units, excludes reward-only accounts and prevents replay",async()=>{
+ const c=tossClient(2004),order=uuid(),token=(await c.run()).session
+ const {id}=await session(db,pepper,token)
+ await c.run({token},order)
+ await db`select film.queue_closure()`
+ assert.equal(+(await db`select film.queue_closure() n`)[0].n,0)
+ assert.equal((await purchases(db,id))[0].reason,'closure')
+ assert.equal((await session(db,pepper,token)).balance,11)
+ c.state.status="REFUNDED";await c.run({token},order)
+ assert.equal((await session(db,pepper,token)).balance,1)
+ assert.equal((await purchases(db,id))[0].status,'confirmed')
+ for(const role of ['anon','authenticated'])for(const query of ['select * from film.toss_lots','select * from film.refund_cases','select film.queue_closure()','select film.record_partial(null,1,1,null)']){
+  await assert.rejects(db.begin(async t=>{await t.unsafe('set local role '+role);await t.unsafe(query)}),{code:'42501'})
+ }
 })

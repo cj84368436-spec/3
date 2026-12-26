@@ -1,6 +1,6 @@
 import { defineConfig } from "@apps-in-toss/web-framework/config";
 export default defineConfig({
-  appName: "kkeujeok",
+  appName: "doodlet",
   webView: { pullToRefreshEnabled: false, overScrollMode: "never" },
   navigationBar: { withBackButton: true, withHomeButton: true, theme: "light" },
   permissions: [

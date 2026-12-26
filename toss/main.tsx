@@ -307,7 +307,7 @@ function App() {
           <Icon name="book" />
         </button>
         <strong>
-          끄적
+          끄적끄적
           <Icon name="line" size={60} blue />
         </strong>
         {page === "home" ? (
@@ -445,7 +445,7 @@ function App() {
               {new Date(entry.id).toLocaleDateString("ko-KR")} {entry.weather}
             </h2>
             <img src={art} alt="샘플 그림" />
-            <small>AI 생성 샘플 · 끄적</small>
+            <small>AI 생성 샘플 · 끄적끄적</small>
             <div className="paper" data-paper={entry.paper}>
               {entry.memo}
             </div>
@@ -688,7 +688,7 @@ function App() {
             </p>
           </details>
           <button onClick={() => run(shareApp, "공유를 마치지 못했어요.")}>
-            끄적 공유하기
+            끄적끄적 공유하기
           </button>
         </>
       )}

@@ -53,7 +53,7 @@ export async function pick(camera: boolean) {
   return src;
 }
 export async function exportImage(png: string, send: boolean) {
-  const fileName = "kkeujeok-" + Date.now() + ".png";
+  const fileName = "doodlet-" + Date.now() + ".png";
   if (send) {
     const file = new File([await (await fetch(png)).blob()], fileName, {
       type: "image/png",
@@ -68,8 +68,8 @@ export async function exportImage(png: string, send: boolean) {
     });
 }
 export async function shareApp() {
-  const url = await getTossShareLink("intoss://kkeujeok");
-  await share({ message: "끄적에서 사진을 그림일기로 남겨 보세요. " + url });
+  const url = await getTossShareLink("intoss://doodlet");
+  await share({ message: "끄적끄적에서 사진을 그림일기로 남겨 보세요. " + url });
 }
 const endpoint = import.meta.env.VITE_TOSS_TEST_ENDPOINT;
 let token = "";

@@ -2,9 +2,9 @@ import { AppsInTossBundle } from "@apps-in-toss/ait-format";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-const bytes = fs.readFileSync("kkeujeok.ait");
+const bytes = fs.readFileSync("doodlet.ait");
 const reader = AppsInTossBundle.reader(bytes);
-assert.equal(reader.appName, "kkeujeok");
+assert.equal(reader.appName, "doodlet");
 const meta = JSON.parse(
   Buffer.from(await reader.readEntry("bundle.json")).toString(),
 );

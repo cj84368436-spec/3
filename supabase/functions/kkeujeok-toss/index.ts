@@ -15,7 +15,7 @@ const skus = new Map([
   [env.TOSS_SKU_25, "kkeujeok.film.25"],
 ]);
 let http: Deno.HttpClient | undefined;
-const origin = "https://kkeujeok.private-apps.tossmini.com";
+const origin = "https://doodlet.private-apps.tossmini.com";
 const headers = {
   "Access-Control-Allow-Origin": origin,
   "Access-Control-Allow-Headers": "content-type,authorization",

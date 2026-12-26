@@ -1074,3 +1074,32 @@ test("closure review includes unused paid units, excludes reward-only accounts a
   await assert.rejects(db.begin(async t=>{await t.unsafe('set local role '+role);await t.unsafe(query)}),{code:'42501'})
  }
 })
+
+test("Doodlet sandbox requires tester and consent; deliver, ACK and compensate",async()=>{
+ const client=tossClient(3019),token=(await client.run()).session
+ const {id}=await session(db,pepper,token)
+ await client.run({token},uuid())
+ const image=sharp({create:{width:100,height:100,channels:3,background:"blue"}})
+ const jpg=await image.clone().jpeg().toBuffer(),png=await image.png().toBuffer()
+ let task,calls=0,fail=false
+ const handler=tossTester=>createHandler({db,bucket,quota:refundLimits,tossTester,
+  auth:t=>session(db,pepper,t),config:async()=>({}),defer:p=>{task=p},
+  generate:async()=>{calls++;if(fail)throw Error("timeout");return {png}}})
+ const call=(api,path,method="GET",body,consent=true)=>api(new Request("https://test.invalid/kkeujeok-api"+path,
+ {method,body,headers:{Authorization:"Bearer "+token,"content-type":"image/jpeg",...(consent?{"x-consent":"transfer-v2"}:{})}}))
+ const api=handler(id),path="/jobs/"+uuid(),me=async()=> (await call(api,"/me")).json()
+ const before=await me()
+ assert.equal(before.ai,true)
+ for(const tester of ["",uuid()])assert.equal((await call(handler(tester),path,"POST",jpg)).status,503)
+ assert.equal((await call(api,path,"POST",jpg,false)).status,400)
+ assert.equal((await call(api,path,"POST",jpg)).status,202)
+ await task
+ assert.equal((await me()).job.state,"done")
+ assert.deepEqual(Buffer.from(await (await call(api,path)).arrayBuffer()),png)
+ for(let n=0;n<2;n++)assert.equal((await call(api,path+"/ack","POST")).status,204)
+ fail=true
+ assert.equal((await call(api,"/jobs/"+uuid(),"POST",jpg)).status,202)
+ await task
+ assert.equal((await me()).balance,before.balance-1)
+ assert.equal(calls,2)
+})

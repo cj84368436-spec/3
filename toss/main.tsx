@@ -1,3 +1,5 @@
+import { receive } from "./image-test";
+import { imageTest } from "./bridge";
 import { Policy, Terms, Refunds } from "./Refunds";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -27,6 +29,7 @@ import "./style.css";
 
 type Entry = {
   job?: string;
+  png?: string;
   id: number;
   memo: string;
   weather: string;
@@ -92,7 +95,7 @@ function Calendar({
               onClick={() => item && open(item)}
             >
               {day}
-              {item && <img alt="그림일기" src={art} />}
+              {item && <img alt="그림일기" src={item.png ?? art} />}
             </button>
           );
         })}
@@ -137,7 +140,9 @@ function App() {
     edit(e);
     go("detail");
   }
+  const imageLock = useRef(false);
   function back() {
+    if (imageLock.current) return;
     msg("");
     preview("");
     if (page === "home")
@@ -202,6 +207,7 @@ function App() {
     });
     const h = graniteEvent.addEventListener("homeEvent", {
       onEvent: () => {
+        if (imageLock.current) return;
         preview("");
         go("home");
       },
@@ -212,7 +218,7 @@ function App() {
     };
   }, []);
   useEffect(() => {
-    msg("");
+    if (!imageLock.current && page !== "home" && page !== "detail") msg("");
     window.scrollTo(0, 0);
   }, [page]);
   useEffect(() => {
@@ -261,6 +267,36 @@ function App() {
         go("check");
       }
     }, "사진을 열지 못했어요. 취소했거나 권한이 꺼져 있는지 확인해 주세요.");
+  }
+
+  async function convert(src = "") {
+    if (working || imageLock.current || !ready || data.pending) return;
+    imageLock.current = true;
+    lock(true);
+    go("busy");
+    let saved: Entry | undefined;
+    let message = "";
+    try {
+      if (balance === undefined) account(await login());
+      message = await receive(src,account,(job,png)=>{
+        const d = current.current;
+        const existing=d.entries.find(e=>e.job===job);
+        if (existing?.png) { saved=existing; return true; }
+        const e={job,png,id:Date.now(),memo:"",weather:"",paper:"그림만"};
+        if (!save({...d,entries:[e,...d.entries]})) return false;
+        saved=e;
+        return true;
+      });
+    } catch {
+      message = saved ? "저장됐어요. 그림 확인을 눌러 서버 상태를 확인해 주세요." :
+        "연결을 확인하고 홈에서 그림 확인을 눌러 주세요.";
+    } finally {
+      preview("");
+      if (saved) open(saved); else go("home");
+      lock(false);
+      imageLock.current=false;
+      msg(message);
+    }
   }
   function start() {
     preview("");
@@ -317,6 +353,7 @@ function App() {
         ) : (
           <button
             aria-label="홈"
+            disabled={imageLock.current}
             onClick={() => {
               preview("");
               go("home");
@@ -337,6 +374,7 @@ function App() {
             <Icon name="film" />
             {data.pending ? "그림 확인" : "필름 " + (show + "장")}
           </button>
+          {imageTest && <button disabled={working || !ready} onClick={()=>void convert()}>서버 그림 확인</button>}
           <section className="finder">
             <i />
             <i />
@@ -379,8 +417,12 @@ function App() {
         <>
           <h2>사진 확인</h2>
           <img className="photo" src={photo} alt="선택한 사진" />
+          {imageTest && <>
+            <p>테스트용 사진만 사용해 주세요. 변환을 위해 사진을 Supabase와 미국 OpenAI에 전송해요. 진행 중인 그림이 있으면 먼저 불러와요.</p>
+            <button className="pill" disabled={working} onClick={()=>void convert(photo)}>사진 전송에 동의하고 변환하기 · 필름 1장</button>
+          </>}
           <p>
-            사진은 전송하지 않아요. 체험용 필름 1장으로 샘플 그림을 볼 수
+            샘플 선택 시 사진은 전송하지 않아요. 체험용 필름 1장으로 샘플 그림을 볼 수
             있어요.
           </p>
           <button
@@ -411,7 +453,7 @@ function App() {
           ) : data.entries.length ? (
             data.entries.map((e) => (
               <button key={e.id} className="row" onClick={() => open(e)}>
-                <img src={art} alt="" />
+                <img src={e.png ?? art} alt="" />
                 <span>
                   {new Date(e.id).toLocaleDateString("ko-KR")}
                   <br />
@@ -444,8 +486,8 @@ function App() {
             <h2>
               {new Date(entry.id).toLocaleDateString("ko-KR")} {entry.weather}
             </h2>
-            <img src={art} alt="샘플 그림" />
-            <small>AI 생성 샘플 · 끄적끄적</small>
+            <img src={entry.png ?? art} alt={entry.png ? "AI 그림" : "샘플 그림"} />
+            <small>{entry.png ? "AI 생성" : "AI 생성 샘플"} · 끄적끄적</small>
             <div className="paper" data-paper={entry.paper}>
               {entry.memo}
             </div>
@@ -578,7 +620,7 @@ function App() {
           <small>
             {demo
               ? "모의 결제 전용 · 실제 청구 없음"
-              : "체험판 · 실제 결제와 사진 변환은 잠겨 있어요."}
+              : "체험판 · 실제 결제는 잠겨 있어요."}
           </small>
           {!store &&
             balance === undefined &&
@@ -680,11 +722,11 @@ function App() {
           <details>
             <summary>개인정보와 사진 처리 안내</summary>
             <p>
-              체험판은 사진을 외부에 보내지 않아요. 일기와 메모는 이 기기에만
+              샘플 모드는 사진을 외부에 보내지 않아요. 일기와 메모는 이 기기에만
               저장돼요. 로그인 시 가명 식별자와 필름 내역을 이용해 잔액을
               확인해요. 탈퇴 시 세션을 폐기하고 사진과 계정 정보를 정리해요.
               무료 지급 방지 기록은 탈퇴 후 90일, 거래 기록은 5년까지 보관해요.
-              국외 이전 동의 전에는 사진 변환이 잠겨 있어요.
+              사진 변환은 별도 동의한 테스트 계정만 가능해요.
             </p>
           </details>
           <button onClick={() => run(shareApp, "공유를 마치지 못했어요.")}>

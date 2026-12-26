@@ -249,3 +249,24 @@ export async function refundReview(request?: { lot: string; reason: string }) {
   if (!response.ok) throw Error();
   return response.json();
 }
+
+export const imageTest = !demo && import.meta.env.VITE_TOSS_IMAGE_TEST === "sandbox" &&
+  endpoint === "https://eifblvimushksrvfhhdi.supabase.co/functions/v1/kkeujeok-toss";
+
+export async function imageRequest(path: string, body?: Blob, ack = false) {
+  if (!imageTest || !token) throw Error("login");
+  const active = token;
+  const response = await fetch(endpoint.replace(/kkeujeok-toss$/, "kkeujeok-api") + path, {
+    method: body || ack ? "POST" : "GET",
+    headers: { Authorization: "Bearer " + active,
+      ...(body ? {"Content-Type":"image/jpeg","x-consent":"transfer-v2"} : {}) },
+    body, redirect:"error", signal:AbortSignal.timeout(20000),
+  });
+  if (active !== token) throw Error("login");
+  if (response.status === 401) {
+    token = "";
+    window.dispatchEvent(new Event("kkeujeok:expired"));
+  }
+  if (!response.ok) throw Error(String(response.status));
+  return response;
+}

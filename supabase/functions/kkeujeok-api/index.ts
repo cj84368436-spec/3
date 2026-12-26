@@ -32,6 +32,8 @@ const handler = createHandler({
     if(error && error.code!=="user_not_found")throw error;
   },
   config: async () => (await db`select claim_pepper from film.edge_config where singleton=true`)[0],
+  tossTester: env.TOSS_ENV==="sandbox" && env.TOSS_TEST_ENABLED==="approved"
+    && env.TOSS_IMAGE_TEST==="approved" ? env.TOSS_IMAGE_TEST_UID : "",
   quota,generate,play,
   defer: (promise: Promise<unknown>) => EdgeRuntime.waitUntil(promise),
 });

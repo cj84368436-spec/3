@@ -130,7 +130,7 @@ export async function reconcile(db,play) {
     }
   }
 }
-export function createHandler({db,auth,bucket,config,quota,generate,play,defer,recent,removeUser,monitorKey=""}) {
+export function createHandler({db,auth,bucket,config,quota,generate,play,defer,recent,removeUser,monitorKey="",tossTester=""}) {
   return async (req)=>{
     try {
       if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
@@ -177,6 +177,7 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
       }
       const conf=await config();
       const uid=user.id;
+      const canGenerate=!!generate && (!user.toss || (!!tossTester && uid===tossTester));
       if(path==="/account/delete"&&req.method==="POST"){
         const body=JSON.parse(new TextDecoder().decode(await readBounded(req,512)));
         check(body.confirm==="DELETE"&&body.uid===uid,400);
@@ -189,7 +190,7 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
       if(path==="/me"&&req.method==="GET"){
         await db`update film.jobs set state='expired' where uid=${uid} and state='done' and changed<=now()-interval '7 days'`
         const [job]=await db`select id,state from film.jobs where uid=${uid} and state in ('upload','queued','running','done')`;
-        return json({...a,job,ai:!!generate&&!user.toss,play:play&&!user.toss?(play.test?"play-test":"production"):null});
+        return json({...a,job,ai:canGenerate,play:play&&!user.toss?(play.test?"play-test":"production"):null});
       }
       if(path==="/reports"&&req.method==="POST"){
         const {job,reason,detail="",thumbnail,sharePreview}=JSON.parse(new TextDecoder().decode(await readBounded(req,90000)));
@@ -233,7 +234,7 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
         return new Response(png,{headers:{...cors,"Content-Type":"image/png"}});
       }
       if(!m[2]&&req.method==="POST"){
-        check(generate&&!user.toss,503);
+        check(canGenerate,503);
         check(req.headers.get("x-consent")==="transfer-v2"&&req.headers.get("content-type")?.split(";")[0]==="image/jpeg",400);
         const bytes=await readBounded(req,MAX_INPUT);
         check(validJpeg(bytes),400);

@@ -38,6 +38,25 @@ with sync_playwright() as pw:
       await a.erase();
       check(!(await open('A')).initial);
       await rejects(()=>stale.write({memo:'revive'}));
+      const first = await open('test'), second = await open('test');
+      await second.write({memo:'latest'});
+      await first.erase();
+      await rejects(()=>first.write({memo:'closed'}));
+      await rejects(()=>second.write({memo:'stale'}));
+      const fresh = await open('test');
+      check(!fresh.initial);
+      await fresh.write({memo:'new account'});
+      await second.erase();
+      check((await open('test')).initial.memo==='new account');
+      const interrupted = await open('retry');
+      await interrupted.write({memo:'remove'});
+      localStorage.setItem('retry.cleanup','original');
+      check(!(await open('retry')).initial && !localStorage.getItem('retry.cleanup'));
+      for(let i=0;i<10;i++){
+        const a=await open('race'), b=await open('race');
+        await Promise.all([a.erase(), b.write({memo:'in flight'}).catch(()=>{})]);
+        check(!(await open('race')).initial);
+      }
     }""")
     browser.close()
     print('vault OK')

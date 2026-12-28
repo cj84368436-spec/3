@@ -706,7 +706,10 @@ function App() {
                     onClick={() =>
                       run(async () => {
                         await withdraw();
-                        await key.current!.erase();
+                        const vault = key.current!;
+                        key.current = null;
+                        enable(false);
+                        const cleanup = vault.erase();
                         current.current = { entries: [], orders: [], film: 0 };
                         set(current.current);
                         edit(undefined);
@@ -714,6 +717,12 @@ function App() {
                         account(undefined);
                         askExit(false);
                         go("home");
+                        try {
+                          await cleanup;
+                          location.reload();
+                        } catch {
+                          msg("회원탈퇴는 완료됐어요. 기기 기록 삭제를 마치려면 앱을 다시 열어 주세요.");
+                        }
                       }, "탈퇴를 완료하지 못했어요. 다시 로그인해 주세요.")
                     }
                   >

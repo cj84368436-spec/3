@@ -35,7 +35,7 @@ Deno.serve(async (req) => {
     !env.TOSS_CERT ||
     !env.TOSS_KEY ||
     (env.TOSS_HMAC_SECRET?.length ?? 0) < 32 ||
-    !["free", "disabled"].includes(env.TOSS_WELCOME_MODE ?? "free") ||
+    !["free", "disabled"].includes(env.TOSS_WELCOME_MODE ?? "disabled") ||
     !env.TOSS_SKU_10 ||
     !env.TOSS_SKU_25 ||
     skus.size !== 2
@@ -74,7 +74,7 @@ Deno.serve(async (req) => {
       skus,
       proof,
       {
-        welcomeMode: env.TOSS_WELCOME_MODE ?? "free",
+        welcomeMode: env.TOSS_WELCOME_MODE ?? "disabled",
         source,
         action,
         token: action === "login" ? undefined : token,

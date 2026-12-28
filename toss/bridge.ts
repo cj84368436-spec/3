@@ -139,7 +139,7 @@ export async function report(job: string, reason: string) {
 let running = false;
 export async function restore(
   set: (n: number) => void,
-  grant: (id: string, sku: string) => boolean,
+  grant: (id: string, sku: string) => Promise<boolean>,
 ) {
   if (running || (!demo && !token)) return;
   running = true;
@@ -148,7 +148,7 @@ export async function restore(
       const mock = await import("@apps-in-toss/devtools/mock");
       for (const { orderId, sku } of (await mock.IAP.getPendingOrders())
         .orders) {
-        if (grant(orderId, sku))
+        if (await grant(orderId, sku))
           await mock.IAP.completeProductGrant({ params: { orderId } });
       }
       return;
@@ -172,7 +172,7 @@ export async function restore(
   }
 }
 // Import only the simulator for payments. The native payment API is never invoked.
-export async function shop(grant: (order: string, sku: string) => boolean) {
+export async function shop(grant: (order: string, sku: string) => Promise<boolean>) {
   if (!import.meta.env.DEV || !demo) throw Error();
   const { aitState, IAP } = await import("@apps-in-toss/devtools/mock");
   aitState.patch("iap", {
@@ -188,7 +188,7 @@ export async function shop(grant: (order: string, sku: string) => boolean) {
   const { products } = await IAP.getProductItemList();
   const { orders } = await IAP.getPendingOrders();
   for (const { orderId, sku } of orders) {
-    if (grant(orderId, sku))
+    if (await grant(orderId, sku))
       await IAP.completeProductGrant({ params: { orderId } });
   }
   return {

@@ -11,3 +11,12 @@ dist/
 *.apk
 *.pem
 *service-account*.json
+# Local signing credentials and private database exports
+*.key
+*.p12
+*.pfx
+*.jks
+*.dump
+*.sql.gz
+mtls-private/
+mTLS*.zip

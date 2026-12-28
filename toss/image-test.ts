@@ -17,7 +17,7 @@ async function jpeg(src: string) {
 }
 
 export async function receive(src: string, update: (balance:number)=>void,
-  persist: (job:string,png:string)=>boolean) {
+  persist: (job:string,png:string)=>Promise<boolean>) {
   const me = async () => {
     const state = await (await imageRequest("/me")).json();
     update(state.balance);
@@ -44,7 +44,7 @@ export async function receive(src: string, update: (balance:number)=>void,
       const img=new Image();
       img.src=png;
       await img.decode();
-      if (!persist(id,png)) return "기기 저장 공간을 확보하고 그림 확인을 눌러 주세요.";
+      if (!await persist(id,png)) return "기기 저장 공간을 확보하고 그림 확인을 눌러 주세요.";
       await imageRequest(path+"/ack",undefined,true);
       await me();
       return "";

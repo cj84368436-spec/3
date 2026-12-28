@@ -1,3 +1,4 @@
+import { openVault } from "./vault";
 import { receive } from "./image-test";
 import { imageTest } from "./bridge";
 import { Policy, Terms, Refunds } from "./Refunds";
@@ -116,7 +117,7 @@ function App() {
   const [cal, toggle] = useState(false),
     [entry, edit] = useState<Entry>();
   const [data, set] = useState<Diary>({ entries: [], film: 1, orders: [] });
-  const key = useRef(""),
+  const key = useRef<Awaited<ReturnType<typeof openVault<Diary>>> | null>(null),
     current = useRef(data),
     sheet = useRef<HTMLDivElement>(null);
   const [ready, enable] = useState(false),
@@ -124,15 +125,15 @@ function App() {
   const [store, connect] = useState<Awaited<ReturnType<typeof shop>>>();
   const [confirmExit, askExit] = useState(false);
   const [balance, account] = useState<number>();
-  function save(d: Diary) {
+  async function save(d: Diary) {
     try {
       if (!key.current) throw Error();
-      localStorage.setItem(key.current, JSON.stringify(d));
+      await key.current.write(d);
       current.current = d;
       set(d);
       return true;
     } catch {
-      msg("저장할 수 없어요. 기기 저장 공간을 확인해 주세요.");
+      msg("저장하지 못했어요. 저장 공간을 확인하고 앱을 다시 열어 주세요.");
       return false;
     }
   }
@@ -159,11 +160,13 @@ function App() {
     update(SafeAreaInsets.get());
     const off = SafeAreaInsets.subscribe({ onEvent: update });
     scope()
-      .then((k) => {
-        key.current = k;
-        const raw = localStorage.getItem(k);
-        if (raw) {
-          const d: Diary = JSON.parse(raw);
+      .then(async (k) => {
+        key.current = await openVault<Diary>(k, d =>
+          Array.isArray(d?.entries) && Array.isArray(d.orders) && Number.isSafeInteger(d.film)
+          && d.entries.every(e => Number.isFinite(e?.id) && typeof e.memo === "string")
+        );
+        const d = key.current.initial;
+        if (d) {
           current.current = d;
           set(d);
           if (d.pending) go("busy");
@@ -175,7 +178,7 @@ function App() {
           );
       })
       .catch(() =>
-        msg("사용자 정보를 확인할 수 없어요. 토스에서 다시 열어 주세요."),
+        msg("계정 또는 일기 저장소를 열 수 없어요. 앱 데이터를 지우지 말고 다시 열어 주세요."),
       );
     return off;
   }, []);
@@ -225,12 +228,12 @@ function App() {
     if (!data.pending || page !== "busy") return;
     const id = data.pending;
     const timer = setTimeout(
-      () => {
+      async () => {
         const d = current.current;
         if (d.pending !== id) return;
         const e = { id, memo: "", weather: "", paper: "그림만" };
         if (
-          save({
+          await save({
             ...d,
             entries: [e, ...d.entries],
             pending: undefined,
@@ -238,6 +241,7 @@ function App() {
           })
         )
           open(e);
+        else go("home");
       },
       Math.max(0, id + 2300 - Date.now()),
     );
@@ -278,12 +282,12 @@ function App() {
     let message = "";
     try {
       if (balance === undefined) account(await login());
-      message = await receive(src,account,(job,png)=>{
+      message = await receive(src,account,async (job,png)=>{
         const d = current.current;
         const existing=d.entries.find(e=>e.job===job);
         if (existing?.png) { saved=existing; return true; }
         const e={job,png,id:Date.now(),memo:"",weather:"",paper:"그림만"};
-        if (!save({...d,entries:[e,...d.entries]})) return false;
+        if (!await save({...d,entries:[e,...d.entries]})) return false;
         saved=e;
         return true;
       });
@@ -298,16 +302,16 @@ function App() {
       msg(message);
     }
   }
-  function start() {
+  async function start() {
     preview("");
     if (
       data.pending ||
-      (data.film > 0 && save({ ...data, pending: Date.now() }))
+      (data.film > 0 && await save({ ...data, pending: Date.now() }))
     )
       go("busy");
     else go("shop");
   }
-  function grant(id: string, sku: string) {
+  async function grant(id: string, sku: string) {
     const pack = packs.find((p) => p.sku === sku),
       d = current.current;
     if (!pack || !id) return false;
@@ -522,9 +526,9 @@ function App() {
           />
           <button
             className="pill"
-            onClick={() => {
+            onClick={async () => {
               if (
-                save({
+                await save({
                   ...data,
                   entries: data.entries.map((e) =>
                     e.id === entry.id ? entry : e,
@@ -553,9 +557,9 @@ function App() {
           <p>삭제한 일기는 복구할 수 없어요.</p>
           <Button onClick={back}>취소</Button>
           <button
-            onClick={() => {
+            onClick={async () => {
               if (
-                save({
+                await save({
                   ...data,
                   entries: data.entries.filter((e) => e.id !== entry.id),
                 })
@@ -702,7 +706,10 @@ function App() {
                     onClick={() =>
                       run(async () => {
                         await withdraw();
-                        localStorage.removeItem(key.current);
+                        const vault = key.current!;
+                        key.current = null;
+                        enable(false);
+                        const cleanup = vault.erase();
                         current.current = { entries: [], orders: [], film: 0 };
                         set(current.current);
                         edit(undefined);
@@ -710,6 +717,12 @@ function App() {
                         account(undefined);
                         askExit(false);
                         go("home");
+                        try {
+                          await cleanup;
+                          location.reload();
+                        } catch {
+                          msg("회원탈퇴는 완료됐어요. 기기 기록 삭제를 마치려면 앱을 다시 열어 주세요.");
+                        }
                       }, "탈퇴를 완료하지 못했어요. 다시 로그인해 주세요.")
                     }
                   >

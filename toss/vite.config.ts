@@ -8,6 +8,8 @@ export default defineConfig(({ command, mode }) => {
   if (validateProfile(vars) && command!=="build") throw Error("Release is build-only");
   return ({
   base: "./",
+  // Discover the injected DevTools panel before navigation to avoid a mid-test reload.
+  optimizeDeps: { include: ["@apps-in-toss/devtools/panel", "@apps-in-toss/devtools/mock"] },
   // Shared recovery.ts must compile with the web config even without Expo installed.
   esbuild: { tsconfigRaw: readFileSync(new URL("./tsconfig.json", import.meta.url), "utf8") },
   plugins: command === "serve" ? [ait.vite()] : [],

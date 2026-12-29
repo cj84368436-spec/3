@@ -20,7 +20,7 @@ import {
   restore,
   withdraw,
   report,
-  shop,
+  shop, nativeShop, qrPay,
   packs,
   pick,
   exportImage,
@@ -122,7 +122,7 @@ function App() {
     sheet = useRef<HTMLDivElement>(null);
   const [ready, enable] = useState(false),
     [working, lock] = useState(false);
-  const [store, connect] = useState<Awaited<ReturnType<typeof shop>>>();
+  const [store, connect] = useState<Awaited<ReturnType<typeof shop | typeof nativeShop>>>();
   const [confirmExit, askExit] = useState(false);
   const [balance, account] = useState<number>();
   async function save(d: Diary) {
@@ -190,7 +190,7 @@ function App() {
         );
     }
     const expired = () => {
-      account(undefined);
+      account(undefined); connect(undefined);
       askExit(false);
     };
     window.addEventListener("kkeujeok:expired", expired);
@@ -613,7 +613,7 @@ function App() {
           <h2>필름 {show}장</h2>
           <p>
             사진 한 장을 그림일기로 남겨요.
-            <br />첫 필름 1장은 무료예요. 구매한 필름은 만료되지 않아요.
+            <br />구매한 필름은 만료되지 않아요.
           </p>
           {balance !== undefined && balance < 0 && (
             <p role="status">
@@ -624,7 +624,7 @@ function App() {
           <small>
             {demo
               ? "모의 결제 전용 · 실제 청구 없음"
-              : "체험판 · 실제 결제는 잠겨 있어요."}
+              : qrPay ? "토스 결제창에서 구매하면 실제로 청구돼요." : "체험판 · 실제 결제는 잠겨 있어요."}
           </small>
           {!store &&
             balance === undefined &&
@@ -645,6 +645,12 @@ function App() {
                 토스로 로그인
               </Button>
             )}
+          {qrPay && balance !== undefined && !store && (
+            <button disabled={working} onClick={()=>run(async()=>{
+              await restore(account,grant);
+              connect(await nativeShop(account));
+            },"현재 구매할 수 없어요. 상품과 로그인 상태를 확인해 주세요.")}>판매 상품 확인</button>
+          )}
           <section className="rules checkout">
             <p>
               미사용 유료 필름은 법정 기간 내 전액, 일부 사용 시 법적으로 환불
@@ -659,7 +665,7 @@ function App() {
             <button onClick={() => settings("apply")}>환불 신청</button>
           </section>
           {packs.map((p) => {
-            const item = store?.products.find((i) => i.sku === p.sku);
+            const item = store?.products.find((i) => i.n === p.n);
             return (
               <button
                 key={p.n}
@@ -667,9 +673,11 @@ function App() {
                 className="pill pack"
                 onClick={() =>
                   run(async () => {
-                    await store!.buy(p.sku);
-                    msg("체험용 필름을 받았어요.");
-                  }, "모의 결제를 취소했거나 완료하지 못했어요.")
+                    if(!item)return;
+                    if(!demo)connect(undefined);
+                    await store!.buy(item.sku);
+                    msg(demo ? "체험용 필름을 받았어요." : "필름 지급을 확인했어요.");
+                  }, demo ? "모의 결제를 취소했거나 완료하지 못했어요." : "결제가 취소됐거나 확인 중이에요. 다시 구매하기 전에 구매 내역을 확인해 주세요.")
                 }
               >
                 필름 {p.n}장 · {item?.displayAmount || "예정가 " + p.price}
@@ -714,7 +722,7 @@ function App() {
                         set(current.current);
                         edit(undefined);
                         preview("");
-                        account(undefined);
+                        account(undefined); connect(undefined);
                         askExit(false);
                         go("home");
                         try {
@@ -761,3 +769,4 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </TDSMobileProvider>,
 );
+

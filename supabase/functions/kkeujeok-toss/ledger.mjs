@@ -22,11 +22,12 @@ export async function sync(
     source = "",
     token = "",
     action = "login",
+    qr = false,
   } = {},
 ) {
   check(
     secret?.length >= 32 &&
-      referrer === "SANDBOX" &&
+      referrer === (qr ? "DEFAULT" : "SANDBOX") &&
       typeof authorizationCode === "string" &&
       authorizationCode.length > 0 &&
       authorizationCode.length <= 2048,
@@ -173,8 +174,10 @@ export async function sync(
       await t`select balance from film.accounts where uid=${uid}`;
     return {
       ...(!order ? { session: await issue(t, secret, uid) } : {}),
+      ...(order && qr ? { verifiedSku: order.sku } : {}),
       balance: result.balance,
       granted: !!order && order.status !== "REFUNDED",
     };
   });
 }
+

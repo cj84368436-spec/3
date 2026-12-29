@@ -67,7 +67,7 @@ export async function readJson(req) {
     reader.releaseLock();
   }
 }
-export async function readLoginRequest(req) {
+export async function readLoginRequest(req, qr = false) {
   const body = await readJson(req);
   check(
     Object.keys(body).every((k) =>
@@ -76,7 +76,7 @@ export async function readLoginRequest(req) {
     400,
   );
   check(
-    body.referrer === "SANDBOX" &&
+    body.referrer === (qr ? "DEFAULT" : "SANDBOX") &&
       typeof body.authorizationCode === "string" &&
       body.authorizationCode.length > 0 &&
       body.authorizationCode.length <= 2048,
@@ -162,3 +162,4 @@ export function welcomeEnabled(mode) {
   check(mode === "free" || mode === "disabled", 503);
   return mode === "free";
 }
+

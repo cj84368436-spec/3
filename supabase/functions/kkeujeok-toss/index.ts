@@ -1,7 +1,7 @@
 import postgres from "npm:postgres@4.3.0";
 import { client, partner } from "./mtls.ts";
 import { sync } from "./ledger.mjs";
-import { unlink } from "./sessions.mjs";
+import { session, unlink } from "./sessions.mjs";
 import { readLoginRequest, sourceKey } from "./security.mjs";
 const env = Deno.env.toObject();
 const db = postgres(env.SUPABASE_DB_URL, {
@@ -15,6 +15,7 @@ const skus = new Map([
   [env.TOSS_SKU_25, "kkeujeok.film.25"],
 ]);
 let http: Deno.HttpClient | undefined;
+const qr = env.TOSS_QR_LOGIN === "approved";
 const origin = "https://doodlet.private-apps.tossmini.com";
 const headers = {
   "Access-Control-Allow-Origin": origin,
@@ -48,12 +49,25 @@ Deno.serve(async (req) => {
       await unlink(db, req, env.TOSS_HMAC_SECRET, env.TOSS_UNLINK_BASIC);
       return new Response(null, { status: 200 });
     }
-    if (!["kkeujeok-toss", "delete", "order"].includes(path ?? ""))
+    if (!["kkeujeok-toss", "delete", "order", "catalog"].includes(path ?? ""))
       return new Response(null, { status: 404 });
-    const proof = await readLoginRequest(req);
+
     const token = req.headers
       .get("authorization")
       ?.match(/^Bearer (ts1_[a-f0-9]{64})$/)?.[1];
+    // Disable new purchases independently of recovery of already paid orders.
+    if (path === "catalog") {
+      if (!qr || !token || env.TOSS_IAP_QR !== "approved" || !env.TOSS_IAP_TEST_UID)
+        return new Response(null, {status: 403, headers});
+      const owner = await session(db, env.TOSS_HMAC_SECRET, token);
+      if (!owner) return new Response(null, {status: 401, headers});
+      if (owner.id !== env.TOSS_IAP_TEST_UID)
+        return new Response(null, {status: 403, headers});
+      return Response.json({products: [
+        {n: 10, sku: env.TOSS_SKU_10}, {n: 25, sku: env.TOSS_SKU_25}
+      ], balance: owner.balance}, {headers});
+    }
+    const proof = await readLoginRequest(req, qr);
     const action =
       path === "delete" ? "delete" : path === "order" ? "order" : "login";
     if (
@@ -76,6 +90,7 @@ Deno.serve(async (req) => {
       {
         welcomeMode: env.TOSS_WELCOME_MODE ?? "disabled",
         source,
+        qr,
         action,
         token: action === "login" ? undefined : token,
       },
@@ -89,3 +104,4 @@ Deno.serve(async (req) => {
     return new Response(null, { headers, status: code });
   }
 });
+

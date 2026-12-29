@@ -39,9 +39,12 @@ with sync_playwright() as p:
  click('필름 1장');click('토스로 로그인')
  visible('필름 10장 · 1,903원')
  snap('shop')
+ # Use SDK outcomes directly so the panel's language and rendering don't affect checkout.
+ page.evaluate("""async()=>{const {aitState}=await import('/tests/mock.ts');
+ window.mock=aitState;aitState.setSurfaceMode('auto')}""")
  for n,price,result,expected in [(10,'1,903','Cancel',1),(10,'1,903','Success',11),(25,'3,905','Success',36)]:
+  page.evaluate("value=>window.mock.patch('iap',{nextResult:value})",'USER_CANCELED' if result=='Cancel' else 'success')
   click(f'필름 {n}장 · {price}원')
-  page.locator('button').filter(has_text=result).last.click()
   visible(f'필름 {expected}장')
   if result=='Cancel': visible('모의 결제를 취소했거나 완료하지 못했어요.')
  print('login + IAP PASS',flush=True)

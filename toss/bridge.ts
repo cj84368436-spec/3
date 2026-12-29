@@ -1,3 +1,4 @@
+import { matchProducts, checkout } from "./checkout";
 import { reconcile } from "./reconcile";
 import {
   appLogin,
@@ -10,9 +11,9 @@ import {
   User,
 } from "@apps-in-toss/web-framework";
 import { filmProducts } from "../recovery";
-export const packs = filmProducts.map(({ n, price }) => ({
+export const packs = filmProducts.map(({ n }) => ({
   n,
-  price,
+  price: n === 10 ? "1,903원" : "3,905원",
   sku: import.meta.env.DEV ? "mock-kkeujeok-" + n : "",
 }));
 export const demo = import.meta.env.DEV && location.hostname === "127.0.0.1";
@@ -72,12 +73,17 @@ export async function shareApp() {
   await share({ message: "끄적끄적에서 사진을 그림일기로 남겨 보세요. " + url });
 }
 const endpoint = import.meta.env.VITE_TOSS_TEST_ENDPOINT;
+const qrLogin = import.meta.env.VITE_TOSS_QR_LOGIN === "approved" &&
+  endpoint === "https://eifblvimushksrvfhhdi.supabase.co/functions/v1/kkeujeok-toss" &&
+  location.origin === "https://doodlet.private-apps.tossmini.com";
+export const qrPay = import.meta.env.VITE_TOSS_IAP_QR === "approved" && qrLogin && !demo;
 let token = "";
 async function exchange(path: string, orderId?: string) {
+  const active = token;
   const { authorizationCode, referrer } = await appLogin();
   if (
-    !authorizationCode ||
-    referrer !== "SANDBOX" ||
+    active !== token || !authorizationCode ||
+    referrer !== (qrLogin ? "DEFAULT" : "SANDBOX") ||
     !/^https:\/\/[a-z0-9]+\.supabase\.co\/functions\/v1\/kkeujeok-toss$/.test(
       endpoint,
     ) ||
@@ -94,6 +100,7 @@ async function exchange(path: string, orderId?: string) {
     redirect: "error",
     signal: AbortSignal.timeout(20000),
   });
+  if (active !== token) throw Error();
   if (res.status === 401 && path) {
     token = "";
     window.dispatchEvent(new Event("kkeujeok:expired"));
@@ -137,6 +144,56 @@ export async function report(job: string, reason: string) {
   if (!res.ok) throw Error();
 }
 let running = false;
+async function verifyOrder(orderId:string,sku:string,set:(balance:number)=>void) {
+  const previous=token
+  const data=await exchange("/order",orderId)
+  if (!token || previous !== token || !Number.isSafeInteger(data.balance)) throw Error()
+  set(data.balance)
+  return data.granted===true && (!qrLogin || data.verifiedSku===sku)
+}
+
+async function catalog(active:string,set:(n:number)=>void){
+  if(!qrPay || !active || active!==token) throw Error()
+  const response=await fetch(endpoint+"/catalog",{method:"POST",headers:{Authorization:"Bearer "+active},
+    redirect:"error",signal:AbortSignal.timeout(10000)})
+  if(active!==token) throw Error()
+  if(response.status===401){
+    token=""
+    window.dispatchEvent(new Event("kkeujeok:expired"))
+  }
+  if(!response.ok) throw Error()
+  const data=await response.json()
+  if(active!==token || !Number.isSafeInteger(data.balance)) throw Error()
+  set(data.balance)
+  return data
+}
+
+export async function nativeShop(set:(n:number)=>void) {
+  if(!qrPay || !IAP.createOneTimePurchaseOrder.isSupported() ||
+    !IAP.getProductItemList.isSupported() || !IAP.getPendingOrders.isSupported() ||
+    !IAP.getCompletedOrRefundedOrders.isSupported() || !IAP.completeProductGrant.isSupported()) throw Error()
+  const active=token
+  async function load(){
+    const data=await catalog(active,set)
+    const list=await IAP.getProductItemList()
+    if(active!==token) throw Error()
+    return {balance:data.balance,products:matchProducts(list.products,data.products)}
+  }
+  const {products,balance}=await load()
+  if(!products.length) throw Error()
+  return {products,async buy(sku:string){
+    if(running || !qrPay || !token || active!==token) throw Error()
+    running=true
+    try{
+      const next=await load()
+      const item=products.find(p=>p.sku===sku)
+      if(!item || balance!==next.balance || active!==token ||
+        !next.products.some(p=>p.sku===sku && p.n===item.n && p.displayAmount===item.displayAmount)) throw Error()
+      await checkout(args=>IAP.createOneTimePurchaseOrder(args),sku,
+        async id=>active===token && verifyOrder(id,sku,set))
+    }finally{running=false}
+  }}
+}
 export async function restore(
   set: (n: number) => void,
   grant: (id: string, sku: string) => Promise<boolean>,
@@ -159,19 +216,12 @@ export async function restore(
       !IAP.getCompletedOrRefundedOrders.isSupported()
     )
       return;
-    await reconcile(IAP, async ({ orderId }) => {
-      const previous = token;
-      const data = await exchange("/order", orderId);
-      if (!token || previous !== token || !Number.isSafeInteger(data.balance))
-        throw Error();
-      set(data.balance);
-      return data.granted === true;
-    });
+    await reconcile(IAP, ({orderId,sku})=>verifyOrder(orderId,sku,set));
   } finally {
     running = false;
   }
 }
-// Import only the simulator for payments. The native payment API is never invoked.
+// Local demo never invokes the native payment API.
 export async function shop(grant: (order: string, sku: string) => Promise<boolean>) {
   if (!import.meta.env.DEV || !demo) throw Error();
   const { aitState, IAP } = await import("@apps-in-toss/devtools/mock");
@@ -192,7 +242,7 @@ export async function shop(grant: (order: string, sku: string) => Promise<boolea
       await IAP.completeProductGrant({ params: { orderId } });
   }
   return {
-    products,
+    products: products.map(item=>({...item,n:packs.find(p=>p.sku===item.sku)?.n})),
     buy: (sku: string) =>
       new Promise<void>((resolve, reject) => {
         const stop = IAP.createOneTimePurchaseOrder({
@@ -270,3 +320,4 @@ export async function imageRequest(path: string, body?: Blob, ack = false) {
   if (!response.ok) throw Error(String(response.status));
   return response;
 }
+

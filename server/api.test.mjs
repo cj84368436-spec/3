@@ -1103,3 +1103,29 @@ test("Doodlet sandbox requires tester and consent; deliver, ACK and compensate",
  assert.equal((await me()).balance,before.balance-1)
  assert.equal(calls,2)
 })
+
+
+test("QR login is opt-in; only authenticated matching paid orders grant once",async()=>{
+ const {sync}=await import('../supabase/functions/kkeujeok-toss/ledger.mjs')
+ const {readLoginRequest}=await import('../supabase/functions/kkeujeok-toss/security.mjs')
+ const req=()=>new Request("https://test.invalid",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({authorizationCode:uuid(),referrer:"DEFAULT"})})
+ await assert.rejects(readLoginRequest(req()))
+ const proof=await readLoginRequest(req(),true)
+ const skus=new Map([["small","kkeujeok.film.10"],["large","kkeujeok.film.25"]])
+ let status="PAYMENT_COMPLETED",purchaserMatched=true
+ const partner=async(path,body)=>path.endsWith("generate-token")?{accessToken:"mock"}:
+   path.endsWith("login-me")?{userKey:990001}:{orderId:body.orderId,status,purchaserMatched,sku:"large"}
+ const opts={qr:true,welcomeMode:"disabled",limits:{minute:200,hour:1000,userMinute:100}}
+ const {session:token}=await sync(db,partner,pepper,skus,proof,opts)
+ const orderId=uuid()
+ const order=()=>sync(db,partner,pepper,skus,{...proof,authorizationCode:uuid(),orderId},{...opts,token,action:"order"})
+ purchaserMatched=false
+ await assert.rejects(order())
+ purchaserMatched=true
+ status="ORDER_IN_PROGRESS"
+ await assert.rejects(order())
+ status="PAYMENT_COMPLETED"
+ for(const r of await Promise.all([order(),order()]))assert.deepEqual(r,{balance:25,verifiedSku:"large",granted:true})
+ status="REFUNDED"
+ for(const r of [await order(),await order()])assert.deepEqual(r,{balance:0,verifiedSku:"large",granted:false})
+})

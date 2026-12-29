@@ -2,6 +2,9 @@ import { AppsInTossBundle } from "@apps-in-toss/ait-format";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
+import {validateProfile} from "./profile.mjs";
+const release=validateProfile(process.env);
+let js="";
 const bytes = fs.readFileSync("doodlet.ait");
 const reader = AppsInTossBundle.reader(bytes);
 assert.equal(reader.appName, "doodlet");
@@ -28,12 +31,18 @@ assert.deepEqual(
 for (const f of files) {
   const data = Buffer.from(await reader.readEntry("sources/" + f));
   assert(data.equals(fs.readFileSync("dist/" + f)));
-  if (f.endsWith(".js"))
-    assert.doesNotMatch(
-      data.toString(),
-      /mock-kkeujeok|mock-auth-|createOneTimePurchaseOrder|sk-proj-|sb_secret_|BEGIN PRIVATE KEY|api\.openai\.com|\.supabase\.co\/functions\/v1\//,
-    );
+  if (f.endsWith(".js")) js+=data.toString();
+  assert.ok(!/sk-proj-|sb_secret_|BEGIN (?:RSA |EC )?PRIVATE KEY|api\.openai\.com/.test(data.toString()),"Unexpected credential or provider endpoint");
 }
+assert.doesNotMatch(js,/mock-kkeujeok|mock-auth-/);
+if(release){
+  for(const needle of [".createOneTimePurchaseOrder",process.env.VITE_DOODLET_ENDPOINT,
+     "https://doodlet.apps.tossmini.com","transfer-v3","https://doodlet-policy.whang.chatgpt.site/transfer/"])
+    assert.ok(js.includes(needle), "Missing release feature: "+needle);
+  assert.doesNotMatch(js,/eifblvimushksrvfhhdi|doodlet\.private-apps|무료 테스트 버전/);
+  for(const url of js.match(/https:\/\/[a-z0-9]+\.supabase\.co/g)??[])
+    assert.equal(url,new URL(process.env.VITE_DOODLET_ENDPOINT).origin);
+}else assert.ok(!/createOneTimePurchaseOrder|\.supabase\.co\/functions\/v1\//.test(js),"Unexpected payment code or server in demo");
 for (const f of [
   "drawing-girl.jpg",
   "Gaegu-Regular.ttf",

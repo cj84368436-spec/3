@@ -6,6 +6,7 @@
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build": "tsc --noEmit && vite build && ait build",
     "mtls": "bash tests/mtls.sh",
+    "build:release": "VITE_DOODLET_MODE=release npm run build && VITE_DOODLET_MODE=release npm run verify",
     "verify": "node tests/bundle.mjs"
   },
   "dependencies": {

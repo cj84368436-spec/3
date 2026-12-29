@@ -3,7 +3,7 @@ from playwright.sync_api import sync_playwright
 import os, pathlib, struct
 out=pathlib.Path(os.environ.get("CAPTURE_DIR","/tmp"))
 with sync_playwright() as p:
- b=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
+ b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),args=['--no-sandbox'])
  page=b.new_page(viewport={'width':390,'height':844})
  page.set_default_timeout(7500)
  errors=[]
@@ -37,9 +37,9 @@ with sync_playwright() as p:
   click('다시 고르기')
  print('camera + album PASS',flush=True)
  click('필름 1장');click('토스로 로그인')
- visible('필름 10장 · 1,900원')
+ visible('필름 10장 · 1,903원')
  snap('shop')
- for n,price,result,expected in [(10,'1,900','Cancel',1),(10,'1,900','Success',11),(25,'3,900','Success',36)]:
+ for n,price,result,expected in [(10,'1,903','Cancel',1),(10,'1,903','Success',11),(25,'3,905','Success',36)]:
   click(f'필름 {n}장 · {price}원')
   page.locator('button').filter(has_text=result).last.click()
   visible(f'필름 {expected}장')
@@ -58,6 +58,7 @@ with sync_playwright() as p:
  visible('일기 저장')
  snap('detail')
  page.get_by_label('일기',exact=True).fill('산책한 날')
+ click('홈');click('계속 쓰기');assert page.locator('textarea').input_value()=='산책한 날'
  page.get_by_label('날씨').select_option(label='맑음')
  page.get_by_label('종이').select_option(label='줄노트')
  click('일기 저장');click('홈');visible('필름 35장');page.reload();visible('필름 35장')

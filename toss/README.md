@@ -1,3 +1,5 @@
+> [최신 운영 전환 안내](RELEASE.md) · 아래 내용은 기존 테스트 기록입니다.
+
 > [환불 운영안 및 출시 전 확인 사항](REFUND-POLICY.md)
 
 > [최신 보안 검증 보고서](SECURITY-FINAL.md)를 우선 확인하세요. 아래는 이전 단계 기록입니다.
@@ -31,7 +33,7 @@ npm run mtls
 [토스 서버 API](https://developers-apps-in-toss.toss.im/documentation/integration/server-api)에는 클라이언트 인증서가 필요하다. `npm run mtls`는 일회용 CA와 인증서를 생성하고 루프백에서만 검증한 뒤 제거한다. PATH에 edge-runtime이 있으면 Supabase 사용자 워커 검사도 수행한다. Deno 2.9.10과 Supabase 공식 이미지 public.ecr.aws/supabase/edge-runtime:v1.83.0의 로컬 워커에서 인증서가 없는 요청은 거부되고 올바른 인증서가 있는 요청은 성공했다. 호스팅된 프로젝트와 토스 서버 간 연결은 미검증이다.
 
 - 함수 후보는 `supabase/functions/kkeujeok-toss`다. 기존 film.accounts, free_claims, ledger 및 상품 수량을 재사용한다. 로그인 정보와 주문 원문을 기록하지 않는다. 사용자 및 주문을 구분하는 HMAC 키를 교체할 때 기존 식별자 이관이 필요하다.
-- 토스 발급 인증서와 개인 키는 Supabase 테스트 프로젝트의 Secrets에만 TOSS_CERT, TOSS_KEY로 설정한다. TOSS_HMAC_SECRET은 충분한 난수로 생성한 32바이트 이상 별도 값이다. TOSS_ENV는 sandbox, TOSS_SKU_10과 TOSS_SKU_25는 콘솔이 발급한 서로 다른 소모성 SKU를 사용한다. 첫 1장 무료, 필름 10장 약 1,900원, 25장 약 3,900원으로 설정하고 실제 스토어 표시가를 확인한다.
+- 토스 발급 인증서와 개인 키는 Supabase 테스트 프로젝트의 Secrets에만 TOSS_CERT, TOSS_KEY로 설정한다. TOSS_HMAC_SECRET은 충분한 난수로 생성한 32바이트 이상 별도 값이다. TOSS_ENV는 sandbox, TOSS_SKU_10과 TOSS_SKU_25는 콘솔이 발급한 서로 다른 소모성 SKU를 사용한다. 첫 1장 무료, 필름 10장 약 1,903원, 25장 약 3,905원으로 설정하고 실제 스토어 표시가를 확인한다.
 - 국내명은 끄적끄적, 영문명은 Doodlet, 등록 예정 appName은 `doodlet`이다. 콘솔 등록 확인 후 서버와 번들을 함께 적용한다. 콘솔 이름이 다르면 config, 공유 스킴과 함수 CORS를 함께 수정한다. 현재 함수는 private-apps.tossmini.com의 해당 앱과 SANDBOX 입력만 허용한다. 브라우저 모의 인가 코드는 실서버로 보내지 않는다. VITE_TOSS_TEST_ENDPOINT는 이번 번들에 지정하지 않았다.
 - 실제 연동 전에는 [로그인](https://developers-apps-in-toss.toss.im/api/toss-login)의 인가 코드 교환 결과를 기준으로 세션과 기존 생성 작업의 권한을 연결해야 한다. Supabase JWT가 없는 최초 교환에는 별도 게이트웨이 인증 정책과 요청 제한이 필요하다. Origin이나 referrer만으로 사용자를 인증하지 않는다. QR 환경의 DEFAULT 인가 코드는 현재 차단한다. 계정 연결 해제 콜백과 기기 데이터 정리, 탈퇴, 사진 국외 이전 동의와 AI 신고를 연결한 뒤 실제 생성을 검토한다.
 - 보안 패치는 `server/migrations/009_toss_security.sql`을 먼저 적용한 격리된 테스트 DB에서만 배포한다. `TOSS_TEST_ENABLED=approved`와 유효한 인증서/키, 별도 HMAC 비밀값 및 실제 테스트 SKU가 모두 필요하다. 최초 코드 교환에는 JWT 대신 실제 공급자의 일회용 인가 코드 검증, DB 기반 재사용 방지와 호출 한도를 적용한다. 성공한 로그인 코드를 재사용하지 말고 재시도 시 새 코드를 요청한다. `TOSS_WELCOME_MODE=free`는 기존 1장 무료 정책이며 `disabled`는 신규 웰컴 필름 지급을 잠근다. 광고 완료 클라이언트 이벤트로는 지급하지 않는다.

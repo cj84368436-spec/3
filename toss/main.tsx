@@ -1,6 +1,6 @@
 import { openVault } from "./vault";
 import { receive } from "./image-test";
-import { imageTest } from "./bridge";
+import { imageTest, release, hasLogin } from "./bridge";
 import { Policy, Terms, Refunds } from "./Refunds";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -137,19 +137,36 @@ function App() {
       return false;
     }
   }
+  const [consent, setConsent] = useState(false);
+  const [reason, setReason] = useState("");
+  const [leave, setLeave] = useState<"home"|"diary"|null>(null);
+  function navigate(to:"home"|"diary") {
+    if (imageLock.current || working) return;
+    const original = data.entries.find(x=>x.id===entry?.id);
+    if (page==="detail" && entry && original && (["memo","paper","weather"] as const).some(k=>entry[k]!==original[k])) {
+      setLeave(to);
+      return;
+    }
+    preview(""); go(to);
+  }
+  const homeHandler=useRef(()=>navigate("home"));
+  homeHandler.current=()=>navigate("home");
   function open(e: Entry) {
+    setReason("");
+    setLeave(null);
     edit(e);
     go("detail");
   }
   const imageLock = useRef(false);
   function back() {
-    if (imageLock.current) return;
+    if (imageLock.current || working) return;
+    if (leave) { setLeave(null); return; }
     msg("");
     preview("");
     if (page === "home")
       void closeView().catch(() => msg("상단 닫기 버튼을 눌러 주세요."));
     else if (page === "delete") go("detail");
-    else if (page === "detail") go("diary");
+    else if (page === "detail") navigate("diary");
     else go("home");
   }
   useEffect(() => {
@@ -210,9 +227,7 @@ function App() {
     });
     const h = graniteEvent.addEventListener("homeEvent", {
       onEvent: () => {
-        if (imageLock.current) return;
-        preview("");
-        go("home");
+        homeHandler.current();
       },
     });
     return () => {
@@ -267,6 +282,7 @@ function App() {
     return run(async () => {
       const image = await pick(camera);
       if (image) {
+        setConsent(false);
         preview(image);
         go("check");
       }
@@ -274,7 +290,7 @@ function App() {
   }
 
   async function convert(src = "") {
-    if (working || imageLock.current || !ready || data.pending) return;
+    if (working || imageLock.current || !ready || data.pending || (src && !consent)) return;
     imageLock.current = true;
     lock(true);
     go("busy");
@@ -320,7 +336,9 @@ function App() {
       save({ ...d, film: d.film + pack.n, orders: [...d.orders, id] })
     );
   }
-  const show = Math.max(0, balance ?? data.film);
+  const filmLabel = demo ? "필름 "+Math.max(0,data.film)+"장" :
+    balance !== undefined ? "필름 "+Math.max(0,balance)+"장" :
+    hasLogin ? "로그인 후 잔액 확인" : "샘플 체험 "+Math.max(0,data.film)+"회";
   const diary = () => {
     preview("");
     go("diary");
@@ -341,7 +359,7 @@ function App() {
       <header>
         <button
           aria-label="나의 그림일기"
-          onClick={diary}
+          onClick={()=>navigate("diary")}
           disabled={!ready || page === "busy"}
         >
           <Icon name="book" />
@@ -358,10 +376,7 @@ function App() {
           <button
             aria-label="홈"
             disabled={imageLock.current}
-            onClick={() => {
-              preview("");
-              go("home");
-            }}
+            onClick={()=>navigate("home")}
           >
             <Icon name="camera" />
           </button>
@@ -376,9 +391,9 @@ function App() {
             onClick={() => go(data.pending ? "busy" : "shop")}
           >
             <Icon name="film" />
-            {data.pending ? "그림 확인" : "필름 " + (show + "장")}
+            {data.pending ? "그림 확인" : filmLabel}
           </button>
-          {imageTest && <button disabled={working || !ready} onClick={()=>void convert()}>서버 그림 확인</button>}
+          {imageTest && <button disabled={working || !ready} onClick={()=>void convert()}>미수신 그림 확인</button>}
           <section className="finder">
             <i />
             <i />
@@ -410,7 +425,7 @@ function App() {
               <span className="shutter" />
               <b>촬영</b>
             </button>
-            <button disabled={!ready} onClick={diary}>
+            <button disabled={!ready} onClick={()=>navigate("diary")}>
               <Icon name="book" size={36} />
               그림일기
             </button>
@@ -422,12 +437,14 @@ function App() {
           <h2>사진 확인</h2>
           <img className="photo" src={photo} alt="선택한 사진" />
           {imageTest && <>
-            <p>테스트용 사진만 사용해 주세요. 변환을 위해 사진을 Supabase와 미국 OpenAI에 전송해요. 진행 중인 그림이 있으면 먼저 불러와요.</p>
-            <button className="pill" disabled={working} onClick={()=>void convert(photo)}>사진 전송에 동의하고 변환하기 · 필름 1장</button>
+            <p>선택한 사진 속 얼굴과 배경을 그림 변환을 위해 Supabase와 OpenAI로 전송해요. 일기 메모는 보내지 않아요. 원본은 처리 후 서버에서 삭제하며, 미수신 결과는 최대 7일간 보관해요. OpenAI의 악용 방지 기록은 기본 최대 30일이며 예외가 있어요.</p>
+            <a href="https://doodlet-policy.whang.chatgpt.site/transfer/" target="_blank" rel="noopener noreferrer">국외 이전 대상·국가·보관 기간 확인</a>
+            <p>거부해도 샘플과 기존 일기를 볼 수 있어요.</p>
+            <label><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> 사진 변환을 위한 개인정보 국외 이전에 동의합니다.</label>
+            <button className="pill" disabled={working || !consent} onClick={()=>void convert(photo)}>그림으로 변환하기 · 필름 1장</button>
           </>}
           <p>
-            샘플 선택 시 사진은 전송하지 않아요. 체험용 필름 1장으로 샘플 그림을 볼 수
-            있어요.
+            샘플은 사진 전송이나 계정 필름 차감 없이 이 기기에서만 체험해요.
           </p>
           <button
             className="pill"
@@ -473,18 +490,29 @@ function App() {
       )}
       {page === "detail" && entry && (
         <>
-          {entry.job && balance !== undefined && (
+          {leave && <div role="alertdialog" style={{position:"sticky",top:0,zIndex:10,background:"white",padding:12}} aria-label="저장하지 않은 일기">
+            <p>저장하지 않은 내용이 있어요. 이대로 나갈까요?</p>
+            <button autoFocus onClick={()=>setLeave(null)}>계속 쓰기</button>
+            <button onClick={()=>{go(leave);setLeave(null);}}>저장하지 않고 나가기</button>
+          </div>}
+          {entry.job && (<details><summary>AI 그림 신고</summary>
+            <select aria-label="신고 사유" value={reason} onChange={e=>setReason(e.target.value)}>
+              <option value="">사유 선택</option><option value="harm">폭력·위험</option><option value="sexual">선정성</option>
+              <option value="privacy">개인정보 침해</option><option value="hate">혐오·차별</option><option value="other">기타</option>
+            </select>
             <button
-              disabled={working}
+              disabled={working || !reason}
               onClick={() =>
                 run(async () => {
-                  await report(entry.job!, "other");
+                  if(!reason)return;
+                  if(balance===undefined)account(await login());
+                  await report(entry.job!, reason);setReason("");
                   msg("신고를 접수했어요.");
                 }, "신고를 접수하지 못했어요.")
               }
             >
-              AI 그림 신고
-            </button>
+              신고 접수
+            </button></details>
           )}
           <div ref={sheet} className="sheet">
             <h2>
@@ -576,6 +604,9 @@ function App() {
       {page === "settings" && (
         <>
           <h2>설정</h2>
+          <div className="legal-links">
+            <a href="https://doodlet-policy.whang.chatgpt.site/terms/" target="_blank" rel="noopener noreferrer">이용약관 전문</a> · <a href="https://doodlet-policy.whang.chatgpt.site/privacy/" target="_blank" rel="noopener noreferrer">개인정보처리방침</a>
+          </div>
           <nav className="rule-tabs" aria-label="설정 메뉴">
             <button
               aria-pressed={section === "terms"}
@@ -606,11 +637,55 @@ function App() {
               login={() => go("shop")}
             />
           )}
+          {!demo && hasLogin && (balance===undefined ?
+            <button onClick={()=>go("shop")}>로그인 후 회원탈퇴</button> : <>
+              {!confirmExit ? (
+                <button onClick={() => askExit(true)}>회원탈퇴</button>
+              ) : (
+                <>
+                  <p>
+                    탈퇴하면 이 기기의 일기를 복구할 수 없어요. 남은 유료 필름은
+                    환불 신청에서 확인해 주세요. 탈퇴해도 법정 환불 권리는
+                    유지돼요.
+                  </p>
+                  <button disabled={working} onClick={() => askExit(false)}>
+                    취소
+                  </button>
+                  <button
+                    disabled={working}
+                    onClick={() =>
+                      run(async () => {
+                        await withdraw();
+                        const vault = key.current!;
+                        key.current = null;
+                        enable(false);
+                        const cleanup = vault.erase();
+                        current.current = { entries: [], orders: [], film: 0 };
+                        set(current.current);
+                        edit(undefined);
+                        preview("");
+                        account(undefined); connect(undefined);
+                        askExit(false);
+                        go("home");
+                        try {
+                          await cleanup;
+                          location.reload();
+                        } catch {
+                          msg("회원탈퇴는 완료됐어요. 기기 기록 삭제를 마치려면 앱을 다시 열어 주세요.");
+                        }
+                      }, "탈퇴를 완료하지 못했어요. 다시 로그인해 주세요.")
+                    }
+                  >
+                    탈퇴 확정
+                  </button>
+                </>
+              )}
+          </>)}
         </>
       )}
       {page === "shop" && (
         <>
-          <h2>필름 {show}장</h2>
+          <h2>{filmLabel}</h2>
           <p>
             사진 한 장을 그림일기로 남겨요.
             <br />구매한 필름은 만료되지 않아요.
@@ -628,7 +703,7 @@ function App() {
           </small>
           {!store &&
             balance === undefined &&
-            (demo || import.meta.env.VITE_TOSS_TEST_ENDPOINT) && (
+            hasLogin && (
               <Button
                 disabled={working}
                 onClick={() =>
@@ -680,7 +755,8 @@ function App() {
                   }, demo ? "모의 결제를 취소했거나 완료하지 못했어요." : "결제가 취소됐거나 확인 중이에요. 다시 구매하기 전에 구매 내역을 확인해 주세요.")
                 }
               >
-                필름 {p.n}장 · {item?.displayAmount || "예정가 " + p.price}
+                필름 {p.n}장 · {item?.displayAmount || (release ? "가격 확인 전" : "예정가 " + p.price)}
+                {balance!==undefined && balance<0 && <small> · 정산 후 {Math.max(0,p.n+balance)}장</small>}
               </button>
             );
           })}
@@ -697,47 +773,7 @@ function App() {
               >
                 구매 내역 다시 확인
               </button>
-              {!confirmExit ? (
-                <button onClick={() => askExit(true)}>회원탈퇴</button>
-              ) : (
-                <>
-                  <p>
-                    탈퇴하면 이 기기의 일기를 복구할 수 없어요. 남은 유료 필름은
-                    환불 신청에서 확인해 주세요. 탈퇴해도 법정 환불 권리는
-                    유지돼요.
-                  </p>
-                  <button disabled={working} onClick={() => askExit(false)}>
-                    취소
-                  </button>
-                  <button
-                    disabled={working}
-                    onClick={() =>
-                      run(async () => {
-                        await withdraw();
-                        const vault = key.current!;
-                        key.current = null;
-                        enable(false);
-                        const cleanup = vault.erase();
-                        current.current = { entries: [], orders: [], film: 0 };
-                        set(current.current);
-                        edit(undefined);
-                        preview("");
-                        account(undefined); connect(undefined);
-                        askExit(false);
-                        go("home");
-                        try {
-                          await cleanup;
-                          location.reload();
-                        } catch {
-                          msg("회원탈퇴는 완료됐어요. 기기 기록 삭제를 마치려면 앱을 다시 열어 주세요.");
-                        }
-                      }, "탈퇴를 완료하지 못했어요. 다시 로그인해 주세요.")
-                    }
-                  >
-                    탈퇴 확정
-                  </button>
-                </>
-              )}
+
             </>
           )}
           <details>
@@ -747,7 +783,7 @@ function App() {
               저장돼요. 로그인 시 가명 식별자와 필름 내역을 이용해 잔액을
               확인해요. 탈퇴 시 세션을 폐기하고 사진과 계정 정보를 정리해요.
               무료 지급 방지 기록은 탈퇴 후 90일, 거래 기록은 5년까지 보관해요.
-              사진 변환은 별도 동의한 테스트 계정만 가능해요.
+              사진 변환은 별도 동의 후 이용할 수 있어요.
             </p>
           </details>
           <button onClick={() => run(shareApp, "공유를 마치지 못했어요.")}>

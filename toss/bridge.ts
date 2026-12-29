@@ -72,13 +72,17 @@ export async function shareApp() {
   const url = await getTossShareLink("intoss://doodlet");
   await share({ message: "끄적끄적에서 사진을 그림일기로 남겨 보세요. " + url });
 }
-const endpoint = import.meta.env.VITE_TOSS_TEST_ENDPOINT;
-const qrLogin = import.meta.env.VITE_TOSS_QR_LOGIN === "approved" &&
+export const release = import.meta.env.VITE_DOODLET_MODE === "release";
+const publicOrigin = release && location.origin === "https://doodlet.apps.tossmini.com";
+const endpoint = release ? (publicOrigin ? import.meta.env.VITE_DOODLET_ENDPOINT : "") : import.meta.env.VITE_TOSS_TEST_ENDPOINT;
+export const hasLogin = demo || !!endpoint;
+const qrLogin = release ? publicOrigin : import.meta.env.VITE_TOSS_QR_LOGIN === "approved" &&
   endpoint === "https://eifblvimushksrvfhhdi.supabase.co/functions/v1/kkeujeok-toss" &&
   location.origin === "https://doodlet.private-apps.tossmini.com";
-export const qrPay = import.meta.env.VITE_TOSS_IAP_QR === "approved" && qrLogin && !demo;
+export const qrPay = release ? publicOrigin : import.meta.env.VITE_TOSS_IAP_QR === "approved" && qrLogin && !demo;
 let token = "";
 async function exchange(path: string, orderId?: string) {
+  if (!endpoint) throw Error("configuration");
   const active = token;
   const { authorizationCode, referrer } = await appLogin();
   if (
@@ -198,6 +202,7 @@ export async function restore(
   set: (n: number) => void,
   grant: (id: string, sku: string) => Promise<boolean>,
 ) {
+  if (!import.meta.env.DEV && !release && !import.meta.env.VITE_TOSS_TEST_ENDPOINT) return;
   if (running || (!demo && !token)) return;
   running = true;
   try {
@@ -300,7 +305,7 @@ export async function refundReview(request?: { lot: string; reason: string }) {
   return response.json();
 }
 
-export const imageTest = !demo && import.meta.env.VITE_TOSS_IMAGE_TEST === "sandbox" &&
+export const imageTest = release ? publicOrigin : !demo && import.meta.env.VITE_TOSS_IMAGE_TEST === "sandbox" &&
   endpoint === "https://eifblvimushksrvfhhdi.supabase.co/functions/v1/kkeujeok-toss";
 
 export async function imageRequest(path: string, body?: Blob, ack = false) {
@@ -309,7 +314,7 @@ export async function imageRequest(path: string, body?: Blob, ack = false) {
   const response = await fetch(endpoint.replace(/kkeujeok-toss$/, "kkeujeok-api") + path, {
     method: body || ack ? "POST" : "GET",
     headers: { Authorization: "Bearer " + active,
-      ...(body ? {"Content-Type":"image/jpeg","x-consent":"transfer-v2"} : {}) },
+      ...(body ? {"Content-Type":"image/jpeg","x-consent":release ? "transfer-v3" : "transfer-v2"} : {}) },
     body, redirect:"error", signal:AbortSignal.timeout(20000),
   });
   if (active !== token) throw Error("login");

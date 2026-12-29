@@ -1,0 +1,37 @@
+name: Doodlet checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci && npm test
+        working-directory: server
+      - run: |
+          npm ci
+          node legal/preview.mjs --check
+          node --test tests/*.test.mjs
+          npm run build
+          npm run verify
+          VITE_DOODLET_ENDPOINT=https://aaaaaaaaaaaaaaaaaaaa.supabase.co/functions/v1/kkeujeok-toss npm run build:release
+        working-directory: toss
+      - name: Mock browser regression
+        working-directory: toss
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          npm run dev -- --strictPort &
+          trap 'kill $!' EXIT
+          curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:5173/ >/dev/null
+          python tests/web.py

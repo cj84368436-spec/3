@@ -130,7 +130,7 @@ export async function reconcile(db,play) {
     }
   }
 }
-export function createHandler({db,auth,bucket,config,quota,generate,play,defer,recent,removeUser,monitorKey="",tossTester=""}) {
+export function createHandler({db,auth,bucket,config,quota,generate,play,defer,recent,removeUser,monitorKey="",tossTester="",tossPublic=false}) {
   return async (req)=>{
     try {
       if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
@@ -177,7 +177,7 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
       }
       const conf=await config();
       const uid=user.id;
-      const canGenerate=!!generate && (!user.toss || (!!tossTester && uid===tossTester));
+      const canGenerate=!!generate && (!user.toss || tossPublic || (!!tossTester && uid===tossTester));
       if(path==="/account/delete"&&req.method==="POST"){
         const body=JSON.parse(new TextDecoder().decode(await readBounded(req,512)));
         check(body.confirm==="DELETE"&&body.uid===uid,400);
@@ -235,7 +235,7 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
       }
       if(!m[2]&&req.method==="POST"){
         check(canGenerate,503);
-        check(req.headers.get("x-consent")==="transfer-v2"&&req.headers.get("content-type")?.split(";")[0]==="image/jpeg",400);
+        check(req.headers.get("x-consent")===(user.toss && tossPublic ? "transfer-v3" : "transfer-v2")&&req.headers.get("content-type")?.split(";")[0]==="image/jpeg",400);
         const bytes=await readBounded(req,MAX_INPUT);
         check(validJpeg(bytes),400);
         if(await reserve(db,uid,id,quota)){

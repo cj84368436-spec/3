@@ -1,3 +1,4 @@
+import {mode} from "./mode.mjs";
 import postgres from "npm:postgres@4.3.0";
 import { client, partner } from "./mtls.ts";
 import { sync } from "./ledger.mjs";
@@ -15,8 +16,8 @@ const skus = new Map([
   [env.TOSS_SKU_25, "kkeujeok.film.25"],
 ]);
 let http: Deno.HttpClient | undefined;
-const qr = env.TOSS_QR_LOGIN === "approved";
-const origin = "https://doodlet.private-apps.tossmini.com";
+const runtime = mode(env);
+const {qr, origin} = runtime;
 const headers = {
   "Access-Control-Allow-Origin": origin,
   "Access-Control-Allow-Headers": "content-type,authorization",
@@ -31,8 +32,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS")
     return new Response(null, { headers, status: 204 });
   if (
-    env.TOSS_ENV !== "sandbox" ||
-    env.TOSS_TEST_ENABLED !== "approved" ||
+    !runtime.enabled ||
     !env.TOSS_CERT ||
     !env.TOSS_KEY ||
     (env.TOSS_HMAC_SECRET?.length ?? 0) < 32 ||
@@ -57,11 +57,11 @@ Deno.serve(async (req) => {
       ?.match(/^Bearer (ts1_[a-f0-9]{64})$/)?.[1];
     // Disable new purchases independently of recovery of already paid orders.
     if (path === "catalog") {
-      if (!qr || !token || env.TOSS_IAP_QR !== "approved" || !env.TOSS_IAP_TEST_UID)
+      if (!qr || !token)
         return new Response(null, {status: 403, headers});
       const owner = await session(db, env.TOSS_HMAC_SECRET, token);
       if (!owner) return new Response(null, {status: 401, headers});
-      if (owner.id !== env.TOSS_IAP_TEST_UID)
+      if (!runtime.canBuy(owner.id))
         return new Response(null, {status: 403, headers});
       return Response.json({products: [
         {n: 10, sku: env.TOSS_SKU_10}, {n: 25, sku: env.TOSS_SKU_25}

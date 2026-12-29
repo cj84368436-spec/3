@@ -25,7 +25,7 @@ export async function receive(src: string, update: (balance:number)=>void,
   };
   const state = await me();
   if (!state.job && !src) return "확인할 그림이 없어요.";
-  if (!state.job && !state.ai) return "테스트 계정과 서버 설정을 확인해 주세요.";
+  if (!state.job && !state.ai) return "지금은 그림 변환을 이용할 수 없어요.";
   if (!state.job && state.balance < 1) return "서버 필름이 부족해요.";
   const id = state.job?.id ?? crypto.randomUUID();
   const path = "/jobs/" + id;

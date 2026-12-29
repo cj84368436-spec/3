@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "끄적",
+    "name": "끄적끄적",
     "slug": "kkeujeok",
     "scheme": "kkeujeok",
     "platforms": ["android", "ios", "web"],
@@ -52,3 +52,4 @@
     }
   }
 }
+

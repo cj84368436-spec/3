@@ -567,7 +567,7 @@ function Diary({
             <View style={{ width: 44 }} />
           )}
           <View style={center}>
-            <Text style={[bold, { fontSize: 32 }]}>끄적</Text>
+            <Text style={[bold, { fontSize: 32 }]}>끄적끄적</Text>
             <View style={{ marginTop: -12 }}>
               <Icon blue name="line" size={60} />
             </View>
@@ -1059,3 +1059,4 @@ const note = {
   textAlign: "center",
 } as const;
 const panel = { flexGrow: 1, padding: 18, gap: 12 } as const;
+

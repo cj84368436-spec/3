@@ -202,7 +202,7 @@ export async function restore(
   set: (n: number) => void,
   grant: (id: string, sku: string) => Promise<boolean>,
 ) {
-  if (!import.meta.env.DEV && !release && !import.meta.env.VITE_TOSS_TEST_ENDPOINT) return;
+  if (!import.meta.env.DEV && !release && import.meta.env.VITE_TOSS_IAP_QR !== "approved") return;
   if (running || (!demo && !token)) return;
   running = true;
   try {

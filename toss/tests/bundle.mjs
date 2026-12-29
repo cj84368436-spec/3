@@ -42,6 +42,14 @@ if(release){
   assert.doesNotMatch(js,/eifblvimushksrvfhhdi|doodlet\.private-apps|무료 테스트 버전/);
   for(const url of js.match(/https:\/\/[a-z0-9]+\.supabase\.co/g)??[])
     assert.equal(url,new URL(process.env.VITE_DOODLET_ENDPOINT).origin);
+}else if(process.argv.includes("--qr-login")){
+  const target="https://eifblvimushksrvfhhdi.supabase.co/functions/v1/kkeujeok-toss";
+  assert.equal(process.env.VITE_TOSS_TEST_ENDPOINT,target);
+  assert.equal(process.env.VITE_TOSS_QR_LOGIN,"approved");
+  for(const flag of ["VITE_TOSS_IAP_QR","VITE_TOSS_IMAGE_TEST"]) assert.equal(process.env[flag],"off");
+  for(const value of [target,"https://doodlet.private-apps.tossmini.com","DEFAULT"]) assert.ok(js.includes(value),value);
+  for(const url of js.match(/https:\/\/[a-z0-9]+\.supabase\.co/g)??[]) assert.equal(url,new URL(target).origin);
+  assert.doesNotMatch(js,/createOneTimePurchaseOrder|doodlet\.apps\.tossmini\.com/);
 }else assert.ok(!/createOneTimePurchaseOrder|\.supabase\.co\/functions\/v1\//.test(js),"Unexpected payment code or server in demo");
 for (const f of [
   "drawing-girl.jpg",

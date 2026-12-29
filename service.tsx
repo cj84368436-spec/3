@@ -319,11 +319,13 @@ export function useFilmShop({
   return (
     <View style={{ gap: 12 }}>
       <Text>구매한 필름은 만료되지 않아요.</Text>
+      {account && account.balance < 0 && <Text accessibilityRole="alert">이전 구매 환불로 이미 사용한 필름 {-account.balance}장이 미정산 상태예요. 구매 시 아래 수량에서 먼저 차감돼요.</Text>}
+      <Text>AI 변환에 실패하면 필름을 돌려드려요. 결제 취소·환불 문의는 cjen8436@gmail.com으로 보내 주세요.</Text>
       {filmProducts.map((x) => (
         <Action
           key={x.id}
           disabled={!enabled || !prices[x.id] || busy}
-          label={filmLabel(x, prices[x.id])}
+          label={filmLabel(x, prices[x.id]) + (account && account.balance < 0 ? " · 구매 후 사용 가능 " + Math.max(0, x.n + account.balance) + "장" : "")}
           onPress={() => buy(x.id)}
         />
       ))}
@@ -340,3 +342,4 @@ export function useFilmShop({
     </View>
   );
 }
+

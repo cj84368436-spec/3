@@ -83,6 +83,8 @@ with sync_playwright() as p:
  print('PNG PASS',len(png),flush=True)
  click('이미지 공유');visible('이 기기에서는 이미지를 저장한 뒤 앨범에서 공유해 주세요.')
  click('삭제');click('취소');click('삭제');click('일기 삭제')
+ # The diary opens only after the asynchronous encrypted write commits.
+ visible('목록 보기');click('목록 보기');visible('아직 그림일기가 없어요.')
  page.reload();click('그림일기');visible('아직 그림일기가 없어요.')
  page.set_viewport_size({'width':320,'height':568})
  click('홈');visible('필름 35장')

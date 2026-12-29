@@ -33,6 +33,7 @@
     },
     "android": {
       "package": "com.kkeujeok.diary",
+      "icon": "./toss/docs/promo-b/app-icon.png",
       "versionCode": 1,
       "allowBackup": false,
       "edgeToEdgeEnabled": true,

@@ -30,6 +30,7 @@ jobs:
           java-version: '17'
       - run: npm ci
       - run: npx tsc --noEmit
+      - run: node --test play-check.test.mjs
       - run: npx expo prebuild --platform android --no-install
       - name: Build unsigned QA bundle without upload credentials
         working-directory: android

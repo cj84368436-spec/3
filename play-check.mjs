@@ -7,6 +7,8 @@ assert.equal(app.android.package,'com.kkeujeok.diary');
 assert.equal(app.name,'끄적끄적');
 assert.equal(app.android.allowBackup,false);
 const mode=env.EXPO_PUBLIC_MODE;
+if(env.EAS_BUILD_PROFILE==="production") assert.equal(mode,"production");
+if(env.EAS_BUILD_PROFILE==="playTest") assert.equal(mode,"play-test");
 assert.ok(['play-test','production'].includes(mode),'Select play-test or production');
 const url=env.EXPO_PUBLIC_SUPABASE_URL || '';
 assert.ok(/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(url),'Missing or invalid Supabase origin');

@@ -22,7 +22,7 @@ export async function issue(t, secret, uid) {
 export async function session(db, secret, token, recent = false) {
   if (!/^ts1_[a-f0-9]{64}$/.test(token ?? "") || !secret) return null;
   const [s] =
-    await db`select s.uid as id,a.balance from film.toss_sessions s join film.accounts a using(uid)
+    await db`select s.uid as id,film.spendable(a.uid,a.balance) as balance from film.toss_sessions s join film.accounts a using(uid)
  where s.digest=${fingerprint(secret, "session:" + token)} and s.expires>clock_timestamp()
  and (not ${recent} or s.created>clock_timestamp()-interval '5 minutes')
  and a.deletion_requested is null and s.created>=a.toss_epoch`;
@@ -52,3 +52,4 @@ export async function unlink(db, req, secret, basic) {
   const { uid } = identity(secret, userKey);
   await requestDeletion(db, uid, true);
 }
+

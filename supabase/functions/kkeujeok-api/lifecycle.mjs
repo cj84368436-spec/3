@@ -50,6 +50,12 @@ export async function expireData(db) {
    where (detail is not null or preview_jpeg is not null) and created<=now()-interval '7 days'`
  await db`delete from film.reports where created < now()-interval '90 days'`
  await db`delete from film.free_claims c using film.accounts a where c.uid=a.uid and a.erased_at < now()-interval '90 days'`
+ // Only resolved complaints without a settlement or withdrawal record.
+ await db`delete from film.refund_cases where id in (
+   select id from film.refund_cases where status='closed' and reason in ('defect','other')
+   and evidence is null and units is null and paid_won is null
+   and resolved<now()-interval '3 years' and resolved>=created
+   order by resolved limit 50 for update skip locked)`
  await db`delete from film.voids where received<now()-interval '5 years'`
  await db`delete from film.toss_sessions where expires<=now()`
  await db`delete from film.toss_login_proofs where expires_at<=now()`
@@ -57,10 +63,15 @@ export async function expireData(db) {
  await db.begin(async t=>{
    const ids=await t`select uid from film.accounts a where erased_at<now()-interval '90 days'
      and not exists(select from film.sales s where s.uid=a.uid and
-       greatest(s.created,s.refunded_at)>now()-interval '5 years')
+       (not s.consumed and not s.refunded or s.created is null or (s.refunded and s.refunded_at is null)
+        or greatest(s.created,s.refunded_at)>now()-interval '5 years'))
      and not exists(select from film.ledger l where l.uid=a.uid
        and l.event in ('toss-buy','toss-refund','toss-partial') and l.created>now()-interval '5 years')
-     and not exists(select from film.refund_cases c join film.toss_lots b on b.id=c.lot where b.uid=a.uid and c.status='review')
+     and not exists(select from film.refund_cases c join film.toss_lots b on b.id=c.lot where b.uid=a.uid and
+       (c.status='review' or c.resolved is null or c.resolved>now()-interval '5 years'))
+     and not exists(select from film.toss_pending p where p.uid=a.uid)
+     and not exists(select from film.toss_lots b where b.uid=a.uid and
+       (b.reserved>0 or b.credited>now()-interval '5 years'))
      limit 50 for update skip locked`
    for(const {uid} of ids){
     await t`delete from film.sales where uid=${uid}`
@@ -80,3 +91,4 @@ export async function retrySales(db,play) {
  for(const s of sales)await verify(db,play,s.uid,s.token).catch(()=>{failures++;console.error('consume deferred')})
  return failures
 }
+

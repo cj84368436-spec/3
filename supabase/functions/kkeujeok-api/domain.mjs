@@ -50,8 +50,12 @@ export function reserve(db, uid, id, limits) {
       return false;
     }
     const [a] =
-      await t`select balance from film.accounts where uid=${uid} and deletion_requested is null for update`;
+      await t`select balance,toss_epoch from film.accounts where uid=${uid} and deletion_requested is null for update`;
     check(a?.balance > 0, 402);
+    if (a.toss_epoch) {
+      const [funds] = await t`select film.spendable(${uid},${a.balance}) as available`;
+      check(funds.available > 0, 402);
+    }
     const [q] =
       await t`select count(*) filter(where uid=${uid} and created>now()-interval '24 hours') as n,
  coalesce(sum(ceiling) filter(where uid=${uid} and created>now()-interval '24 hours'),0) as uday,
@@ -157,3 +161,4 @@ export function refund(db, token) {
     if (s) await post(t, s.uid, "refund", token, -s.units);
   });
 }
+

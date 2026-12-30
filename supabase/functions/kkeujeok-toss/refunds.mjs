@@ -31,10 +31,12 @@ export async function applyRefund(db, uid, payload) {
       await t`select b.* from film.accounts a join film.toss_lots b using(uid)
      where b.uid=${uid} and b.id=${payload.lot} and a.deletion_requested is null for update of a,b`;
     check(lot, 404);
-    if (lot.recovered === lot.units) return { status: "refunded" };
+    const available = async () => (await t`select film.spendable(uid,balance) as n from film.accounts where uid=${uid}`)[0].n;
+    if (lot.recovered === lot.units) return { status: "refunded", balance: await available() };
     const [receipt] = await t`insert into film.refund_cases(lot,reason)
       values(${lot.id},${payload.reason}) on conflict(lot) where status='review'
       do update set reason=film.refund_cases.reason returning id,status,created`;
-    return receipt;
+    return { ...receipt, balance: await available() };
   });
 }
+

@@ -49,6 +49,7 @@ before(async () => {
   await db.unsafe("create table storage.objects(bucket_id text,name text,created_at timestamptz default now())");
   await db.unsafe(readFileSync("migrations/010_toss_release.sql", "utf8"));
   await db.unsafe(readFileSync("migrations/011_toss_refunds.sql", "utf8"));
+  await db.unsafe(readFileSync("migrations/012_refund_hold.sql", "utf8"));
   await db.unsafe("create schema auth; create table auth.sessions(id uuid primary key,user_id uuid not null,created_at timestamptz default now())");
 });
 after(async () => {
@@ -1046,7 +1047,9 @@ test("Toss review: IDOR, forged cash amounts, concurrent requests, partial recon
  assert.equal(a.status,202)
  const receipt=(await a.json()).id
  assert.equal((await b.json()).id,receipt)
- assert.equal((await session(db,pepper,token)).balance,8)
+ assert.equal((await session(db,pepper,token)).balance,0)
+ assert.equal((await db`select balance from film.accounts where uid=${id}`)[0].balance,8)
+ await assert.rejects(useFilm(id),{status:402})
  const evidence='a'.repeat(64)
  const record=async n=>(await db`select film.record_partial(${receipt},${n},1520,${evidence}) ok`)[0].ok
  await assert.rejects(record(9))
@@ -1066,11 +1069,12 @@ test("closure review includes unused paid units, excludes reward-only accounts a
  await db`select film.queue_closure()`
  assert.equal(+(await db`select film.queue_closure() n`)[0].n,0)
  assert.equal((await purchases(db,id))[0].reason,'closure')
- assert.equal((await session(db,pepper,token)).balance,11)
+ assert.equal((await session(db,pepper,token)).balance,1)
+ assert.equal((await db`select balance from film.accounts where uid=${id}`)[0].balance,11)
  c.state.status="REFUNDED";await c.run({token},order)
  assert.equal((await session(db,pepper,token)).balance,1)
  assert.equal((await purchases(db,id))[0].status,'confirmed')
- for(const role of ['anon','authenticated'])for(const query of ['select * from film.toss_lots','select * from film.refund_cases','select film.queue_closure()','select film.record_partial(null,1,1,null)']){
+ for(const role of ['anon','authenticated'])for(const query of ['select * from film.toss_lots','select * from film.refund_cases','select film.queue_closure()','select film.spendable(null,1)','select film.record_partial(null,1,1,null)']){
   await assert.rejects(db.begin(async t=>{await t.unsafe('set local role '+role);await t.unsafe(query)}),{code:'42501'})
  }
 })
@@ -1129,4 +1133,70 @@ test("QR login is opt-in; only authenticated matching paid orders grant once",as
  for(const r of await Promise.all([order(),order()]))assert.deepEqual(r,{balance:25,verifiedSku:"large",granted:true})
  status="REFUNDED"
  for(const r of [await order(),await order()])assert.deepEqual(r,{balance:0,verifiedSku:"large",granted:false})
+})
+
+test("Review freezes one lot, leaves free and other paid film usable, releases on closure",async()=>{
+ const {run}=tossClient(4311),token=(await run()).session
+ const {id}=await session(db,pepper,token)
+ await run({token},uuid())
+ const [lot]=await purchases(db,id)
+ const review=await applyRefund(db,id,{lot:lot.id,reason:"withdraw"})
+ assert.equal(review.balance,1)
+ await useFilm(id)
+ await assert.rejects(useFilm(id),{status:402})
+ assert.equal((await run({token},uuid())).balance,10)
+ await useFilm(id)
+ assert.equal((await purchases(db,id)).find(x=>x.id===lot.id).used,0)
+ assert.equal((await session(db,pepper,token)).balance,9)
+ await db`update film.refund_cases set status='closed',resolved=now() where id=${review.id}`
+ assert.equal((await session(db,pepper,token)).balance,19)
+ await useFilm(id)
+ assert.equal((await purchases(db,id)).find(x=>x.id===lot.id).used,1)
+})
+
+test("Retention removes only expired closed complaints and protects order evidence and open reviews",async()=>{
+ const {expireData}=await import("../supabase/functions/kkeujeok-api/lifecycle.mjs")
+ const {run}=tossClient(4312),token=(await run()).session
+ const {id}=await session(db,pepper,token)
+ await run({token},uuid())
+ const [lot]=await purchases(db,id)
+ await db`insert into film.refund_cases(lot,reason,status,created,resolved) values
+ (${lot.id},'defect','closed',now()-interval '5 years',now()-interval '4 years'),
+ (${lot.id},'withdraw','closed',now()-interval '5 years',now()-interval '4 years'),
+ (${lot.id},'other','closed',now()-interval '2 years',now()-interval '1 year'),
+ (${lot.id},'partial','review',now()-interval '5 years',null)`
+ await expireData(db)
+ assert.deepEqual((await db`select reason from film.refund_cases where lot=${lot.id} order by reason`).map(x=>x.reason),['other','partial','withdraw'])
+ assert.equal((await session(db,pepper,token)).balance,1)
+})
+
+test("Reservation already in progress is released into the review hold on failure",async()=>{
+ const {run}=tossClient(4313),token=(await run()).session
+ const {id}=await session(db,pepper,token)
+ await run({token},uuid())
+ await useFilm(id)
+ const job=uuid()
+ await reserve(db,id,job,refundLimits)
+ const [lot]=await purchases(db,id)
+ assert.equal(lot.reserved,1)
+ assert.equal((await applyRefund(db,id,{lot:lot.id,reason:"defect"})).balance,0)
+ await db`update film.jobs set state='running' where id=${job}`
+ await settle(db,job,false)
+ assert.equal((await purchases(db,id))[0].remaining,10)
+ await assert.rejects(useFilm(id),{status:402})
+})
+
+test("Rejoining cannot attach a new debit or a new balance to a prior lifetime's order",async()=>{
+ const {run}=tossClient(4314),token=(await run()).session
+ const {id}=await session(db,pepper,token)
+ await run({token},uuid())
+ const [old]=await purchases(db,id)
+ await applyRefund(db,id,{lot:old.id,reason:'defect'})
+ await run({token,action:'delete'})
+ await erasePending(db,async()=>{})
+ const back=await run()
+ assert.equal(back.balance,0)
+ assert.equal((await run({token:back.session},uuid())).balance,10)
+ await useFilm(id)
+ assert.equal((await purchases(db,id)).find(x=>x.id!==old.id).used,1)
 })

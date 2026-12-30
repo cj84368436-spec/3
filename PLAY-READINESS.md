@@ -6,7 +6,7 @@
 
 - GitHub의 doodlet-unsigned-demo는 앱 패키지 구조를 검사한다. 결제와 실제 사진 변환이 꺼져 있고 서명이 없어 Play에 올릴 수 없다.
 - EAS playTest는 내부 테스트용, production은 운영용이다. 각 환경에 EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_KEY(공개용), EXPO_PUBLIC_ENABLE_PLAY=yes가 필요하다. play-check.mjs가 빌드 프로필과 주소를 대조한다. 서버의 비밀키와 서명 파일은 저장소에 넣지 않는다.
-- 테스트는 kkeujeok-test만 허용한다. 운영은 Android 이메일 인증을 지원하는 별도 프로젝트를 지정한다. 토스 전용 운영 서버는 이메일 토큰을 거부하므로 Android에 연결하지 않는다.
+- 테스트는 kkeujeok-test만 허용한다. 운영 빌드에는 승인한 프로젝트 식별자를 DOODLET_PLAY_PROJECT_REF로 별도 지정한다. 주소와 일치하지 않으면 빌드를 중단한다. 운영은 Android 이메일 인증을 지원하는 별도 프로젝트를 지정한다. 토스 전용 운영 서버는 이메일 토큰을 거부하므로 Android에 연결하지 않는다.
 - Play Console에서 앱 소유권과 패키지명, 업로드 키 등록 여부, 기존 versionCode를 먼저 확인한다. 기존 키가 있다면 재사용한다. 배포 시 새 버전 번호를 지정하고 Play App Signing과 연결한 업로드 키로 서명한다.
 - 서명 후 bundletool validate, jarsigner -verify 및 서명 인증서 대조, 실제 targetSdk·결제 의존성·권한·16KB 정렬 확인이 필요하다.
 

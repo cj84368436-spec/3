@@ -75,9 +75,11 @@ const reasons = [
 ];
 export function Refunds({
   connected,
+  onBalance,
   login,
 }: {
   connected: boolean;
+  onBalance: (value: number) => void;
   login: () => void;
 }) {
   const [orders, set] = useState<PurchaseLot[]>();
@@ -107,6 +109,7 @@ export function Refunds({
     lock(true);
     try {
       const result = await refundReview({ lot, reason });
+      if (Number.isSafeInteger(result.balance)) onBalance(result.balance);
       msg(
         result.status === "refunded"
           ? "이미 환불이 반영된 구매예요."
@@ -188,7 +191,7 @@ export function Refunds({
                       </option>
                     ))}
                   </select>
-                  <p>신청만으로 필름이 회수되거나 현금이 지급되지 않아요.</p>
+                  <p>검토 중에는 이 주문의 남은 필름만 사용이 중지돼요. 신청 즉시 환불되지는 않아요.</p>
                   <button disabled={busy} onClick={() => select("")}>
                     취소
                   </button>

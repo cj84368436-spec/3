@@ -84,7 +84,7 @@ export function DeleteAccount({owner,email='',onAccepted}:Props){
  const input={minHeight:48,borderWidth:1,borderColor:'#90bdea',borderRadius:12,paddingHorizontal:12,color:'#191919'} as const
  return <View style={{gap:14}}>
  <Text style={{fontSize:29,fontFamily:'bold'}}>끄적끄적 계정 삭제</Text>
- <Text style={paragraph}>본인 확인 후 삭제를 요청하면 되돌릴 수 없습니다. 로그인과 필름 사용이 중지되고 남은 필름은 사라집니다. 남은 유료 필름은 탈퇴 전 고객센터에 환불 가능 여부를 문의하고, 필요한 그림은 먼저 저장해 주세요.</Text>
+ <Text style={paragraph}>본인 확인 후 삭제를 요청하면 되돌릴 수 없습니다. 로그인과 필름 사용이 중지되고 남은 필름은 사라집니다. 탈퇴 후에도 법정 환불 권리는 유지됩니다. 미사용 유료 필름은 고객센터로 문의하고 필요한 그림은 먼저 저장해 주세요.</Text>
  <Text style={paragraph}>계정과 서버 사진·결과·신고는 작업 정리 후 삭제합니다. 중복 지급 방지 기록은 90일, 구매·환불 내역은 분쟁 처리를 위해 별도 보관합니다. {Platform.OS==='web'?'기기 일기는 앱 데이터 삭제로 별도 정리해 주세요.':'이 기기의 해당 계정 일기도 지웁니다.'} 사진 앱에 저장한 파일은 남아요.</Text>
  {!done&&(deletionConfig?<><TextInput accessibilityLabel="가입 이메일" editable={!sent&&!owner} autoCapitalize="none" keyboardType="email-address" value={address} onChangeText={set} style={input} placeholder="가입 이메일"/>
  {sent&&<><TextInput accessibilityLabel="삭제 인증번호" keyboardType="number-pad" value={code} onChangeText={write} style={input} placeholder="이메일 인증번호"/>

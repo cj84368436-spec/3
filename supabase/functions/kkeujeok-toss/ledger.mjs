@@ -171,7 +171,7 @@ export async function sync(
     if (order)
       await t`delete from film.toss_pending where ref=${ref} and uid=${uid}`;
     const [result] =
-      await t`select balance from film.accounts where uid=${uid}`;
+      await t`select film.spendable(uid,balance) as balance from film.accounts where uid=${uid}`;
     return {
       ...(!order ? { session: await issue(t, secret, uid) } : {}),
       ...(order && qr ? { verifiedSku: order.sku } : {}),

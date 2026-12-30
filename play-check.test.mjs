@@ -12,7 +12,9 @@ for(const [name,env,ok] of [
  ['disabled store',{EXPO_PUBLIC_ENABLE_PLAY:'no'},false],
  ['incorrect key type',{EXPO_PUBLIC_SUPABASE_KEY:'invalid'},false],
  ['unexpected variable',{EXPO_PUBLIC_OTHER:'invalid'},false],
- ['production shape',{EAS_BUILD_PROFILE:'production',EXPO_PUBLIC_MODE:'production',EXPO_PUBLIC_SUPABASE_URL:live},true]
+ ['missing project pin',{EAS_BUILD_PROFILE:'production',EXPO_PUBLIC_MODE:'production',EXPO_PUBLIC_SUPABASE_URL:live},false],
+ ['wrong project pin',{DOODLET_PLAY_PROJECT_REF:'b'.repeat(20),EAS_BUILD_PROFILE:'production',EXPO_PUBLIC_MODE:'production',EXPO_PUBLIC_SUPABASE_URL:live},false],
+ ['production shape',{DOODLET_PLAY_PROJECT_REF:'a'.repeat(20),EAS_BUILD_PROFILE:'production',EXPO_PUBLIC_MODE:'production',EXPO_PUBLIC_SUPABASE_URL:live},true]
 ])test(name,()=>{
  const result=spawnSync(process.execPath,['play-check.mjs'],{env:{...valid,EAS_BUILD_PROFILE:'playTest',EXPO_PUBLIC_MODE:'play-test',EXPO_PUBLIC_SUPABASE_URL:sandbox,...env}});
  assert.equal(result.status,ok?0:1);

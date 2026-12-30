@@ -633,6 +633,7 @@ function App() {
             <Policy />
           ) : (
             <Refunds
+              onBalance={account}
               connected={!demo && balance !== undefined}
               login={() => go("shop")}
             />

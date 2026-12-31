@@ -74,11 +74,11 @@ export async function shareApp() {
 }
 export const release = import.meta.env.VITE_DOODLET_MODE === "release";
 const publicOrigin = release && location.origin === "https://doodlet.apps.tossmini.com";
-const endpoint = release ? (publicOrigin ? import.meta.env.VITE_DOODLET_ENDPOINT : "") : import.meta.env.VITE_TOSS_TEST_ENDPOINT;
-export const hasLogin = demo || !!endpoint;
 const qrLogin = release ? publicOrigin : import.meta.env.VITE_TOSS_QR_LOGIN === "approved" &&
-  endpoint === "https://eifblvimushksrvfhhdi.supabase.co/functions/v1/kkeujeok-toss" &&
+  import.meta.env.VITE_TOSS_TEST_ENDPOINT === "https://eifblvimushksrvfhhdi.supabase.co/functions/v1/kkeujeok-toss" &&
   location.origin === "https://doodlet.private-apps.tossmini.com";
+const endpoint = qrLogin ? (release ? import.meta.env.VITE_DOODLET_ENDPOINT : import.meta.env.VITE_TOSS_TEST_ENDPOINT) : "";
+export const hasLogin = demo || !!endpoint;
 export const qrPay = release ? publicOrigin : import.meta.env.VITE_TOSS_IAP_QR === "approved" && qrLogin && !demo;
 let token = "";
 async function exchange(path: string, orderId?: string) {
@@ -202,7 +202,7 @@ export async function restore(
   set: (n: number) => void,
   grant: (id: string, sku: string) => Promise<boolean>,
 ) {
-  if (!import.meta.env.DEV && !release && import.meta.env.VITE_TOSS_IAP_QR !== "approved") return;
+  if (!demo && !qrPay) return;
   if (running || (!demo && !token)) return;
   running = true;
   try {
@@ -305,8 +305,7 @@ export async function refundReview(request?: { lot: string; reason: string }) {
   return response.json();
 }
 
-export const imageTest = release ? publicOrigin : !demo && import.meta.env.VITE_TOSS_IMAGE_TEST === "sandbox" &&
-  endpoint === "https://eifblvimushksrvfhhdi.supabase.co/functions/v1/kkeujeok-toss";
+export const imageTest = release ? publicOrigin : import.meta.env.VITE_TOSS_IMAGE_TEST === "sandbox" && qrLogin && !demo;
 
 export async function imageRequest(path: string, body?: Blob, ack = false) {
   if (!imageTest || !token) throw Error("login");

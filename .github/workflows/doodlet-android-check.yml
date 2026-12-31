@@ -6,6 +6,12 @@ on:
       - 'app/**'
       - 'app.json'
       - '*.tsx'
+      - 'recovery.ts'
+      - 'play-check*.mjs'
+      - 'eas.json'
+      - 'package.json'
+      - 'assets/**'
+      - 'toss/docs/promo-b/app-icon.png'
       - 'package-lock.json'
   workflow_dispatch:
 permissions:

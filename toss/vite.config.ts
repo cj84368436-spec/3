@@ -1,11 +1,11 @@
 // @ts-expect-error Plain JS shared with the artifact validator.
-import {validateProfile} from "./tests/profile.mjs";
+import {validateProfile,qrProfile} from "./tests/profile.mjs";
 import { defineConfig, loadEnv } from "vite";
 import { readFileSync } from "node:fs";
 import ait from "@apps-in-toss/devtools/unplugin";
 export default defineConfig(({ command, mode }) => {
   const vars = loadEnv(mode, process.cwd(), "VITE_");
-  if (validateProfile(vars) && command!=="build") throw Error("Release is build-only");
+  if ((validateProfile(vars) || qrProfile(vars)) && command!=="build") throw Error("Connected profiles are build-only");
   return ({
   base: "./",
   // Discover the injected DevTools panel before navigation to avoid a mid-test reload.

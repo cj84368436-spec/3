@@ -4,6 +4,8 @@
 
 ## 준비
 
+각각 toss 디렉터리에서 sh tests/qr-build.sh login, sh tests/qr-build.sh image, sh tests/qr-build.sh iap으로 만들고 검증한다. dist-qr/의 이름이 붙은 파일만 구분해 사용한다. login은 인증만, image는 인증과 사진 변환, iap은 인증과 구매/복구를 허용한다. image와 iap을 동시에 허용하지 않는다. 빌드만으로 판매나 사진 전송이 켜지지 않는다. 실제 구매 및 유료 생성은 별도 승인 이후에만 수행한다.
+
 - 기존 테스트 프로젝트와 비공개 도메인만 사용한다. 토스 로그인 등록, 약관·국외 이전 확인, mTLS 및 주문 조회 설정이 먼저다. 실제 사진 변환과 환불 접수 가능 여부도 확인한다.
 - 서버의 기존 sandbox 설정과 별개로 TOSS_QR_LOGIN=approved를 명시해야 DEFAULT 인가 코드가 허용된다. 기존 SANDBOX 코드와 동시에 허용하지 않는다. QR 로그인을 먼저 확인하고 테스트 계정의 서버 UID를 지정한다.
 - 판매를 별도로 승인한 경우에만 서버 TOSS_IAP_QR=approved 및 TOSS_IAP_TEST_UID를 설정한다. TOSS_SKU_10과 TOSS_SKU_25는 각각 10장과 25장에 대응해야 한다. 콘솔 상품 이름·금액·노출 여부를 대조한다.

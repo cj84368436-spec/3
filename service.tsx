@@ -14,7 +14,7 @@ import { File, Paths } from "expo-file-system";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { randomUUID } from "expo-crypto";
 import { fetch } from "expo/fetch";
-import {filmLabel, filmProducts, recoverPurchases} from "./recovery";
+import {checkPlayOrder, filmLabel, filmProducts, recoverPurchases} from "./recovery";
 import type { Purchase } from "expo-iap";
 export const mode = process.env.EXPO_PUBLIC_MODE;
 export const connected =
@@ -190,7 +190,7 @@ export function useFilmShop({
   refresh,
 }: {
   account: Account | undefined;
-  refresh: () => void;
+  refresh: () => Promise<Account|undefined>;
 }) {
   const [prices, set] = useState<Record<string, string>>({}),
     [message, msg] = useState(""),
@@ -198,6 +198,7 @@ export function useFilmShop({
   const lock = useRef(false);
   const retry = useRef<()=>Promise<void>>(async()=>{});
   const started = useRef(0);
+  const epoch = useRef(0);
   const enabled =
     Platform.OS === "android" &&
     !!account &&
@@ -212,10 +213,15 @@ export function useFilmShop({
     wait(false);
   }
   useEffect(() => {
+    epoch.current++;
+    set({});
+    end("");
     if (!iap) return;
     let alive = true;
     const processing = new Set<string>();
     async function verify(p: Purchase) {
+      if (!alive || !filmProducts.some(x=>x.id===p.productId)) return;
+      epoch.current++;
       const token = p.purchaseToken;
       if (p.purchaseState === "pending") {
         lock.current = true;
@@ -247,13 +253,15 @@ export function useFilmShop({
       }
     }
     const a = iap.purchaseUpdatedListener(verify),
-      b = iap.purchaseErrorListener((e) =>
+      b = iap.purchaseErrorListener((e) => {
+        if(!alive)return;
+        epoch.current++;
         end(
           e.code === "user-cancelled"
             ? "결제를 취소했어요."
             : "결제하지 못했어요. 구매 내역을 확인해 주세요.",
-        ),
-      );
+        );
+      });
     let querying=false;
     async function restore() {
       if (!iap || !alive || querying) return;
@@ -290,8 +298,9 @@ export function useFilmShop({
             Object.fromEntries((ps || []).map((x) => [x.id, x.displayPrice])),
           );
       })
-      .catch(() => end("Play 스토어 연결을 확인해 주세요."));
+      .catch(() => {if(alive)end("Play 스토어 연결을 확인해 주세요.");});
     return () => {
+      epoch.current++;
       alive = false;
       clearInterval(timer);retry.current=async()=>{};
       a.remove();
@@ -301,11 +310,29 @@ export function useFilmShop({
     };
   }, [iap, account?.play_id]);
   async function buy(id: string) {
-    if (!iap || !account || lock.current) return;
+    if (!iap || !account || !prices[id] || lock.current) return;
+    const attempt=++epoch.current;
     lock.current = true;
     wait(true);
-    started.current=Date.now();msg("Play에서 구매를 확인해 주세요.");
+    started.current=Date.now();msg("이전 주문과 가격을 확인하고 있어요.");
     try {
+      const result=await checkPlayOrder(id,prices[id],account,
+        ()=>iap.getAvailablePurchases(),refresh,
+        ()=>iap.fetchProducts({type:"in-app",skus:[id]}));
+      if(attempt!==epoch.current||!lock.current)return;
+      if(result==="restore"){
+        end("기존 주문을 먼저 확인할게요.");
+        await retry.current();
+        return;
+      }
+      if(result==="wallet")return end("잔액이나 계정이 바뀌었거나 확인할 수 없어요. 다시 확인해 주세요.");
+      if(result==="price"){
+        const ps=await iap.fetchProducts({type:"in-app",skus:filmProducts.map(x=>x.id)});
+        if(attempt!==epoch.current)return;
+        set(Object.fromEntries((ps||[]).map(x=>[x.id,x.displayPrice])));
+        return end("상품 가격을 다시 확인한 뒤 선택해 주세요.");
+      }
+      msg("Play에서 구매를 확인해 주세요.");
       await iap.requestPurchase({
         type: "in-app",
         request: {
@@ -313,7 +340,7 @@ export function useFilmShop({
         },
       });
     } catch {
-      end("구매를 완료하지 못했어요.");
+      if(attempt===epoch.current)end("구매 상태를 확인하지 못했어요. 구매 내역을 확인해 주세요.");
     }
   }
   return (

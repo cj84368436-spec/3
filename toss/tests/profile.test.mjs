@@ -1,7 +1,16 @@
-import {validateProfile} from "./profile.mjs";
+import {validateProfile,qrProfile,qrTarget} from "./profile.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 const live={VITE_DOODLET_MODE:"release",VITE_DOODLET_ENDPOINT:"https://aaaaaaaaaaaaaaaaaaaa.supabase.co/functions/v1/kkeujeok-toss"};
+const login={VITE_TOSS_TEST_ENDPOINT:qrTarget,VITE_TOSS_QR_LOGIN:"approved",VITE_TOSS_IAP_QR:"off",VITE_TOSS_IMAGE_TEST:"off"};
+test("private QR capabilities are mutually exclusive",()=>{
+ assert.equal(qrProfile(login),"login");
+ assert.equal(qrProfile({...login,VITE_TOSS_IAP_QR:"approved"}),"iap");
+ assert.equal(qrProfile({...login,VITE_TOSS_IMAGE_TEST:"sandbox"}),"image");
+ for(const override of [{VITE_TOSS_QR_LOGIN:""},{VITE_TOSS_TEST_ENDPOINT:live.VITE_DOODLET_ENDPOINT},
+  {VITE_TOSS_IAP_QR:"approved",VITE_TOSS_IMAGE_TEST:"sandbox"},{VITE_TOSS_IMAGE_TEST:"yes"},live])
+   assert.throws(()=>validateProfile({...login,...override}));
+});
 test("default stays offline, release rejects test endpoints, flags and malformed URLs",()=>{
  assert.equal(validateProfile({}),false);
  assert.equal(validateProfile(live),true);

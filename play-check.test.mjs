@@ -1,6 +1,30 @@
 import {spawnSync} from 'node:child_process';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {checkPlayOrder,recoverPurchases} from './recovery.ts';
+const id='kkeujeok.film.10', price='₩1,900', me={play_id:'test',balance:1,play:'play-test'};
+const check=(orders=[],rows=[{id,displayPrice:price}],next=me)=>
+ checkPlayOrder(id,price,me,async()=>orders,async()=>next,async()=>rows);
+test('only the current Play account, balance and quoted item can continue',async()=>{
+ assert.equal(await check(),'ready');
+ for(const difference of [{balance:-1},{play_id:'new'},{play:null}])
+  assert.equal(await check([],undefined,{...me,...difference}),'wallet');
+ for(const rows of [[],null,[{id,displayPrice:'₩3,900'}],Array(2).fill({id,displayPrice:price})])
+  assert.equal(await check([],rows),'price');
+});
+test('unresolved film orders stop a new checkout before price lookup',async()=>{
+ for(const purchaseState of ['pending','purchased','unknown'])
+  assert.equal(await check([{purchaseState,productId:'kkeujeok.film.25'}],[]),'restore');
+ await assert.rejects(checkPlayOrder(id,price,me,async()=>{throw Error('offline')},async()=>me,async()=>[]));
+});
+test('recovery filters foreign SKUs, deduplicates a token and tracks pending orders',async()=>{
+ const paid={productId:id,purchaseState:'purchased',purchaseToken:'test'};
+ let calls=0;
+ const result=await recoverPurchases(async()=>[paid,paid,{...paid,productId:'other',purchaseToken:'other'},
+  {...paid,purchaseState:'pending'}],async()=>{calls++});
+ assert.equal(calls,1);
+ assert.deepEqual(result,{found:1,pending:true});
+});
 const sandbox='https://eifblvimushksrvfhhdi.supabase.co';
 const live='https://aaaaaaaaaaaaaaaaaaaa.supabase.co';
 const valid={EAS_BUILD_PLATFORM:'android',EXPO_PUBLIC_SUPABASE_KEY:'sb_publishable_exampleonly00000000',EXPO_PUBLIC_ENABLE_PLAY:'yes'};

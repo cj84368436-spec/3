@@ -14,6 +14,21 @@ export function filmLabel(item:typeof filmProducts[number],storePrice?:string){
 }
 
 type Item={purchaseState:string; purchaseToken?:string|null;productId:string}
+type Wallet={play_id:string; balance:number; play:string|null}
+export async function checkPlayOrder(
+ id:string, price:string, displayed:Wallet,
+ orders:()=>Promise<Item[]>, wallet:()=>Promise<Wallet|undefined>, products:()=>Promise<{id:string;displayPrice:string}[]|null>,
+){
+  if(!price.trim()||!filmProducts.some(x=>x.id===id))return "price"
+  const pending=await orders()
+  if(pending.some(p=>filmProducts.some(x=>p.productId===x.id)))return "restore"
+  const rows=(await products()??[]).filter(x=>x.id===id)
+  if(rows.length!==1||rows[0].displayPrice!==price)return "price"
+  const current=await wallet()
+  if(!current || !displayed.play_id || current.play_id!==displayed.play_id ||
+     current.play!==displayed.play || current.balance!==displayed.balance)return "wallet"
+  return "ready"
+}
 export async function recoverPurchases<T extends Item>(list:()=>Promise<T[]>,verify:(p:T)=>Promise<void>){
   const records=await list()
   const seen=new Set<string>()
@@ -27,3 +42,4 @@ export async function recoverPurchases<T extends Item>(list:()=>Promise<T[]>,ver
   }
   return {pending,found:seen.size}
 }
+

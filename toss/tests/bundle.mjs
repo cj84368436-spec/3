@@ -2,8 +2,10 @@ import { AppsInTossBundle } from "@apps-in-toss/ait-format";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import {validateProfile} from "./profile.mjs";
+import {validateProfile,qrProfile,qrTarget} from "./profile.mjs";
 const release=validateProfile(process.env);
+const qr=qrProfile(process.env);
+assert.deepEqual(process.argv.slice(2),qr?["--qr-"+qr]:[]);
 let js="";
 const bytes = fs.readFileSync("doodlet.ait");
 const reader = AppsInTossBundle.reader(bytes);
@@ -42,14 +44,15 @@ if(release){
   assert.doesNotMatch(js,/eifblvimushksrvfhhdi|doodlet\.private-apps|무료 테스트 버전/);
   for(const url of js.match(/https:\/\/[a-z0-9]+\.supabase\.co/g)??[])
     assert.equal(url,new URL(process.env.VITE_DOODLET_ENDPOINT).origin);
-}else if(process.argv.includes("--qr-login")){
-  const target="https://eifblvimushksrvfhhdi.supabase.co/functions/v1/kkeujeok-toss";
-  assert.equal(process.env.VITE_TOSS_TEST_ENDPOINT,target);
-  assert.equal(process.env.VITE_TOSS_QR_LOGIN,"approved");
-  for(const flag of ["VITE_TOSS_IAP_QR","VITE_TOSS_IMAGE_TEST"]) assert.equal(process.env[flag],"off");
+}else if(qr){
+  const target=qrTarget;
   for(const value of [target,"https://doodlet.private-apps.tossmini.com","DEFAULT"]) assert.ok(js.includes(value),value);
   for(const url of js.match(/https:\/\/[a-z0-9]+\.supabase\.co/g)??[]) assert.equal(url,new URL(target).origin);
-  assert.doesNotMatch(js,/createOneTimePurchaseOrder|doodlet\.apps\.tossmini\.com/);
+  assert.doesNotMatch(js,/doodlet\.apps\.tossmini\.com|transfer-v3/);
+  for(const needle of ["createOneTimePurchaseOrder","/catalog"])
+    assert.equal(js.includes(needle),qr==="iap",needle);
+  for(const needle of ["transfer-v2","/jobs/","미수신 그림 확인"])
+    assert.equal(js.includes(needle),qr==="image",needle);
 }else assert.ok(!/createOneTimePurchaseOrder|\.supabase\.co\/functions\/v1\//.test(js),"Unexpected payment code or server in demo");
 for (const f of [
   "drawing-girl.jpg",

@@ -29,3 +29,10 @@
 달력에서 날짜를 누르면 그날의 그림을 다시 볼 수 있어요. 일기는 이 기기에 보관돼요. 앱을 지우거나 휴대폰을 바꾸기 전에 소중한 그림은 사진첩에도 저장해 주세요.
 
 사진을 AI 그림으로 변환할 때 필름 1장을 사용해요. 필름은 앱에서 구매할 수 있고, 생성 실패가 확인되면 사용한 필름을 돌려드려요. AI가 만든 그림은 실제 사진과 다를 수 있어요.
+
+## 운영 서버 연결 순서
+
+1. 새 Android 전용 프로젝트에서 이메일 OTP를 설정한다. 기존 테스트 계정과 사진, 주문 원장은 복사하지 않는다. docs/SUPABASE_EDGE.md를 따라 스키마, 비공개 kkeujeok-private 버킷과 정리 작업을 점검한다. 토스 로그인 함수는 배포하지 않는다.
+2. EAS playTest에는 preview 환경을, production에는 production 환경을 쓴다. 운영 환경과 kkeujeok-api 양쪽에 같은 DOODLET_PLAY_PROJECT_REF를 설정한다. 서버에 TOSS_ENV와 TOSS_PRODUCTION_REF를 설정하지 않는다. 결제 전환 전에는 PLAY_MODE와 GOOGLE_SERVICE_ACCOUNT_JSON을 비워 둔다. AI 활성화 설정도 별도 검증까지 비워 둔다.
+3. 내부 시험은 테스트 프로젝트에서만 PLAY_MODE=play-test로 한다. 운영 전환 시 서버에 PLAY_MODE=production과 검증용 서비스 계정을 설정한다. 코드 배포 전 기존 주문 처리 중단을 막기 위해 기존 결제 환경의 프로젝트 일치 여부와 미처리 건을 확인한다.
+4. node --test play-check.test.mjs server/play-project.test.mjs 를 실행한다. 이어서 내부 시험용 AAB는 eas build --platform android --profile playTest 로 생성한다. 운영 빌드는 승인된 업로드 키, 버전 번호와 심사 문서가 확인된 다음 production 프로필을 쓴다.

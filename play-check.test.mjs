@@ -29,6 +29,7 @@ const sandbox='https://eifblvimushksrvfhhdi.supabase.co';
 const live='https://aaaaaaaaaaaaaaaaaaaa.supabase.co';
 const valid={EAS_BUILD_PLATFORM:'android',EXPO_PUBLIC_SUPABASE_KEY:'sb_publishable_exampleonly00000000',EXPO_PUBLIC_ENABLE_PLAY:'yes'};
 for(const [name,env,ok] of [
+ ['unknown build profile',{EAS_BUILD_PROFILE:'staging'},false],
  ['play test',{},true],['no URL',{EXPO_PUBLIC_SUPABASE_URL:''},false],
  ['production sandbox',{EAS_BUILD_PROFILE:'production',EXPO_PUBLIC_MODE:'production'},false],
  ['mixed profile',{EAS_BUILD_PROFILE:'production'},false],

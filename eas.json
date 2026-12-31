@@ -5,10 +5,12 @@
       "android": { "buildType": "apk" }
     },
     "playTest": {
+      "environment": "preview",
       "android": { "buildType": "app-bundle" },
       "env": { "EXPO_PUBLIC_MODE": "play-test" }
     },
     "production": {
+      "environment": "production",
       "android": { "buildType": "app-bundle" },
       "env": { "EXPO_PUBLIC_MODE": "production" }
     }

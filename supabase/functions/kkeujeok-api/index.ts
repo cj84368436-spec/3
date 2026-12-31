@@ -1,3 +1,4 @@
+import {playProjectAllowed} from "./play-project.mjs";
 import {mode} from "../kkeujeok-toss/mode.mjs";
 declare const EdgeRuntime: {waitUntil(promise:Promise<unknown>):void};
 import {session} from "../kkeujeok-toss/sessions.mjs";
@@ -20,7 +21,7 @@ const runtime = mode(env);
 const generate = env.ENABLE_IMAGE_API === "approved" && (env.TRANSFER_NOTICE_APPROVED === "v2" || runtime.publicImages) && env.OPENAI_API_KEY && compatibleImage(env) &&
   Object.values(quota).every(x=>Number.isSafeInteger(x)&&x>0)
   ? imageProvider(env) : null;
-const play = playProvider(env);
+const play = playProjectAllowed(env) ? playProvider(env) : null;
 const handler = createHandler({
   db, bucket: supabase.storage.from("kkeujeok-private"),
   monitorKey:env.MONITOR_READ_KEY??"",

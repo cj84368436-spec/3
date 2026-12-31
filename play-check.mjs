@@ -6,6 +6,14 @@ const env=process.env;
 assert.equal(app.android.package,'com.kkeujeok.diary');
 assert.equal(app.name,'끄적끄적');
 assert.equal(app.android.allowBackup,false);
+const profile = env.EAS_BUILD_PROFILE;
+if (profile) {
+ assert.ok(['playTest','production'].includes(profile),'Unknown Play build profile');
+ const build = JSON.parse(readFileSync('eas.json')).build[profile];
+ assert.equal(build.android.buildType,'app-bundle');
+ assert.equal(build.environment,profile==='production'?'production':'preview');
+ assert.equal(build.env.EXPO_PUBLIC_MODE,env.EXPO_PUBLIC_MODE);
+}
 const mode=env.EXPO_PUBLIC_MODE;
 if(env.EAS_BUILD_PROFILE==="production") assert.equal(mode,"production");
 if(env.EAS_BUILD_PROFILE==="playTest") assert.equal(mode,"play-test");

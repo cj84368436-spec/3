@@ -6,7 +6,7 @@ on:
       - 'app/**'
       - 'app.json'
       - '*.tsx'
-      - 'recovery.ts'
+      - '*.ts'
       - 'play-check*.mjs'
       - 'eas.json'
       - 'package.json'

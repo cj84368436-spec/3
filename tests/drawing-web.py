@@ -3,7 +3,7 @@ import os
 from playwright.sync_api import sync_playwright
 
 with sync_playwright() as p:
-    browser=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
+    browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'),args=['--no-sandbox'])
     for width,height in [(320,568),(390,844)]:
         page=browser.new_page(viewport=dict(width=width,height=height))
         page.set_default_timeout(10000)

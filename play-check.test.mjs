@@ -44,3 +44,23 @@ for(const [name,env,ok] of [
  const result=spawnSync(process.execPath,['play-check.mjs'],{env:{...valid,EAS_BUILD_PROFILE:'playTest',EXPO_PUBLIC_MODE:'play-test',EXPO_PUBLIC_SUPABASE_URL:sandbox,...env}});
  assert.equal(result.status,ok?0:1);
 });
+
+import {authenticate} from './login.ts';
+for (const [method,name,expected] of [
+ ['request','signInWithOtp',{}],['verify','verifyOtp',{token:'123456',type:'email'}],
+ ['password','signInWithPassword',{password:' 123456 '}]
+]) test('login method '+method,async()=>{
+ let calls=0;
+ const auth={[name]:async input=>{
+   calls++;
+   assert.deepEqual(input,{email:'test@example.invalid',...expected});
+   return {data:{session:method==='request'?null:{}},error:null};
+ }};
+ await authenticate(auth,method,' test@example.invalid ',' 123456 ');
+ assert.equal(calls,1);
+});
+test('missing session, rejected credentials and blank input cannot log in',async()=>{
+ for(const result of [{error:null,data:{session:null}},{error:{message:'invalid'}}])
+   await assert.rejects(authenticate({signInWithPassword:async()=>result},'password','test@example.invalid','fixture'),/Sign in failed/);
+ await assert.rejects(authenticate({},'password','test@example.invalid','  '),/Incomplete/);
+});

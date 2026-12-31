@@ -9,7 +9,7 @@ job='01234567-0123-4123-8123-0123456789ab'
 key='kkeujeok.live.play-test.tester'
 png='data:image/png;base64,'+base64.b64encode(Path('assets/walk.png').read_bytes()).decode()
 with sync_playwright() as p:
-    browser=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
+    browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'),args=['--no-sandbox'])
     def start(context):
         page=context.new_page()
         page.set_default_timeout(14000)

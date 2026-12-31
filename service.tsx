@@ -1,3 +1,4 @@
+import {authenticate, type Method} from "./login";
 import React, { useEffect, useRef, useState } from "react";
 import {
   AppState,
@@ -130,58 +131,56 @@ function Action({
 }
 export function Login() {
   const [email, set] = useState(""),
-    [otp, code] = useState(""),
-    [sent, send] = useState(false),
+    [secret, code] = useState(""),
+    [method, change] = useState<Method>("request"),
     [busy, wait] = useState(false),
     [message, msg] = useState("");
+  const pending = useRef(false);
+  const password = method === "password";
+  function switchTo(next: Method) {
+    change(next);
+    code("");
+    msg("");
+  }
   async function sign() {
-    if (!auth || busy) return;
+    if (!auth || pending.current) return;
+    pending.current = true;
     wait(true);
     try {
-      const params = { email: email.trim() };
-      const { error } = sent
-        ? await auth.verifyOtp({ ...params, token: otp.trim(), type: "email" })
-        : await auth.signInWithOtp(params);
-      if (error) throw error;
-      send(true);
-      msg("메일로 받은 인증번호를 입력해 주세요.");
+      await authenticate(auth, method, email, secret);
+      if (method === "request") {
+        switchTo("verify");
+        msg("메일로 받은 인증번호를 입력해 주세요.");
+      } else code("");
     } catch {
-      msg("이메일과 인증번호, 연결을 확인해 주세요.");
+      code("");
+      msg(password ? "이메일과 비밀번호를 확인해 주세요." : "이메일과 인증번호, 연결을 확인해 주세요.");
     } finally {
+      pending.current = false;
       wait(false);
     }
   }
   if (!auth) return <Text>서버 연결 설정이 필요해요.</Text>;
   return (
     <View style={{ gap: 12 }}>
-      <Text>
-        필름을 보관할 이메일을 인증해 주세요. 같은 계정으로 다시 로그인하면
-        잔액을 불러와요.
-      </Text>
-      <TextInput
-        style={{ minHeight: 48, borderBottomWidth: 1 }}
-        autoCapitalize="none"
-        keyboardType={sent ? "number-pad" : "email-address"}
-        placeholder={sent ? "인증번호" : "이메일"}
-        value={sent ? otp : email}
-        onChangeText={sent ? code : set}
-      />
-      <Action
-        label={sent ? "로그인" : "인증번호 받기"}
-        onPress={sign}
-        disabled={busy}
-      />
-      {sent && (
-        <Action
-          label="이메일 다시 입력"
-          onPress={() => {
-            send(false);
-            code("");
-            msg("");
-          }}
-        />
-      )}
-      <Text>{message}</Text>
+      <Text>{password ? "비밀번호를 발급받은 계정으로 로그인해 주세요." :
+        "필름을 보관할 이메일을 인증해 주세요. 같은 계정으로 다시 로그인하면 잔액을 불러와요."}</Text>
+      {method !== "verify" &&
+        <TextInput key="email" style={{ minHeight: 48, borderBottomWidth: 1 }}
+          editable={!busy} autoCapitalize="none" autoCorrect={false}
+          keyboardType="email-address" placeholder="이메일" accessibilityLabel="이메일"
+          value={email} onChangeText={set} />}
+      {method !== "request" &&
+        <TextInput key={method} style={{ minHeight: 48, borderBottomWidth: 1 }}
+          editable={!busy} autoCapitalize="none" autoCorrect={false} secureTextEntry={password}
+          keyboardType={password ? "default" : "number-pad"}
+          accessibilityLabel={password ? "비밀번호" : "인증번호"}
+          placeholder={password ? "비밀번호" : "인증번호"} value={secret} onChangeText={code} />}
+      <Action label={method === "request" ? "인증번호 받기" : "로그인"}
+        onPress={sign} disabled={busy || !email.trim() || (method!=="request" && !secret.trim())} />
+      <Action disabled={busy} label={method==="request" ? "비밀번호로 로그인" : password ? "이메일 인증으로 돌아가기" : "이메일 다시 입력"}
+        onPress={()=>switchTo(method==="request" ? "password" : "request")} />
+      <Text accessibilityLiveRegion="polite">{message}</Text>
     </View>
   );
 }

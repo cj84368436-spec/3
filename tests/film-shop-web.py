@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright
 url=os.environ["MOCK_URL"]
 assert url.startswith("http://127.0.0.1:")
 with sync_playwright() as p:
-    browser=p.chromium.launch(executable_path="/usr/bin/chromium",args=["--no-sandbox"])
+    browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'),args=["--no-sandbox"])
     for width in (320,390):
         page=browser.new_page(viewport={"width":width,"height":568 if width==320 else 844})
         page.route("**/*",lambda r:r.continue_() if r.request.url.startswith(url) else r.abort())

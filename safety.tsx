@@ -12,7 +12,7 @@ export function Privacy(){
  return <View style={{gap:12}}>
  <Text style={paragraph}>개인정보처리방침 초안 · 출시 전 검토 중</Text>
  <Text style={paragraph}>삼성부동산경제정책연구소 · 개인정보 보호책임자 김창준 · cjen8436@gmail.com</Text>
- <Text style={paragraph}>이메일과 계정 ID는 인증·잔액 복구에, 작업 ID와 필름 내역은 생성·정산에 사용합니다. Supabase에서 인증과 비공개 저장을 처리합니다. 앱의 메모와 날씨는 기기에만 저장합니다.</Text>
+ <Text style={paragraph}>이메일과 계정 ID는 인증·잔액 복구에, 작업 ID와 필름 내역은 생성·정산에 사용합니다. Supabase에서 인증과 비공개 저장을 처리합니다. 발급받은 비밀번호로 로그인할 때는 인증 서비스로 암호화 전송하며 앱에 비밀번호를 따로 저장하지 않습니다. 앱의 메모와 날씨는 기기에만 저장합니다.</Text>
  <Text style={paragraph}>{transfer}</Text>
  <Text style={paragraph}>이전 국가와 수탁 법인, 연락처는 계약 확인 후 확정합니다. 확정 전에는 실제 사진 전송을 열지 않습니다. 서버 원본은 처리 후 삭제를 시도하며, 결과는 기기 저장 확인 또는 완성 후 7일이 지나면 정리합니다. 장애 시 지연될 수 있습니다.</Text>
  <Text style={paragraph}>Google Play에서 구매하면 구매 토큰, 상품 번호, 계정 연결 정보와 거래 상태를 확인해 필름을 지급하거나 환불을 처리합니다.</Text>

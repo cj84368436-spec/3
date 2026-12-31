@@ -4,7 +4,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM', '/usr/bin/chromium'))
+    browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
     page = browser.new_page()
     page.route('http://localhost/**', lambda r: r.fulfill(
         body=Path('build/vault.js').read_text(), content_type='text/javascript'

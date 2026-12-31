@@ -2,7 +2,7 @@
 # From repo root. Replace only the native service boundary in a disposable test tree.
 set -eu
 root=$(mktemp -d)
-cp -r app assets compat *.ts *.tsx app.json tsconfig.json package*.json "$root/"
+cp -r app assets compat metro.config.js camera-no-scan.js *.ts *.tsx app.json tsconfig.json package*.json "$root/"
 mv "$root/service.tsx" "$root/shop-real.tsx"
 cp tests/mock-service.js "$root/service.tsx"
 cd "$root"

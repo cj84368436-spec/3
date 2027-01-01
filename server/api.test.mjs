@@ -50,6 +50,7 @@ before(async () => {
   await db.unsafe(readFileSync("migrations/010_toss_release.sql", "utf8"));
   await db.unsafe(readFileSync("migrations/011_toss_refunds.sql", "utf8"));
   await db.unsafe(readFileSync("migrations/012_refund_hold.sql", "utf8"));
+  await db.unsafe(readFileSync("migrations/013_retired_orders.sql", "utf8"));
   await db.unsafe("create schema auth; create table auth.sessions(id uuid primary key,user_id uuid not null,created_at timestamptz default now())");
 });
 after(async () => {
@@ -1199,4 +1200,77 @@ test("Rejoining cannot attach a new debit or a new balance to a prior lifetime's
  assert.equal((await run({token:back.session},uuid())).balance,10)
  await useFilm(id)
  assert.equal((await purchases(db,id)).find(x=>x.id!==old.id).used,1)
+})
+
+test("ordinary accounts require OTP, only server-issued unexpired review access permits password",async()=>{
+ const {authenticatedUser,recentlyReauthenticated}=await import("../supabase/functions/kkeujeok-api/auth-session.mjs")
+ const a=u(),sid=uuid(), now=Math.floor(Date.now()/1000)
+ const jwt=(...methods)=>["mock",Buffer.from(JSON.stringify({sub:a.id,session_id:sid,amr:methods.map(method=>({method}))})).toString("base64url"),"mock"].join(".")
+ await db`insert into auth.sessions(id,user_id) values(${sid},${a.id})`
+ const checkLogin=(user,...methods)=>authenticatedUser(db,async()=>user,jwt(...methods))
+ assert.equal(await checkLogin(a,"password"),null)
+ assert.equal(await checkLogin(a,"token_refresh"),null)
+ assert.equal(await checkLogin({...a,user_metadata:{doodlet_review_until:now+60}},"password"),null)
+ assert.equal(await checkLogin({...a,app_metadata:{doodlet_review_until:now-1}},"password"),null)
+ assert.equal((await checkLogin(a,"otp","token_refresh")).id,a.id)
+ assert.equal((await checkLogin({...a,app_metadata:{doodlet_review_until:now+60}},"password")).id,a.id)
+ assert.equal(await recentlyReauthenticated(db,jwt("password"),a.id),false)
+})
+
+test("active Play account retires only settled, old orders without changing balance or regranting",async()=>{
+ const {expireData}=await import("../supabase/functions/kkeujeok-api/lifecycle.mjs")
+ const a=u(),play=fixture((await init(a)).play_id),old=uuid(),fresh=uuid(),pending=uuid()
+ for(const tok of [old,fresh,pending]) await verify(db,play,a.id,tok)
+ await db`update film.sales set created=now()-interval '6 years',consumed=(token<>${pending}) where token in (${old},${pending})`
+ await db`update film.ledger set created=now()-interval '6 years' where ref in (${old},${pending})`
+ await Promise.all([expireData(db),expireData(db)])
+ assert.equal((await db`select token from film.sales where uid=${a.id}`).length,2)
+ assert.equal((await db`select id from film.ledger where ref=${old}`).length,0)
+ await assert.rejects(verify(db,play,a.id,old))
+ await refund(db,old)
+ assert.equal((await db`select token from film.voids where token=${old}`).length,0)
+ assert.equal((await init(a)).balance,31)
+ assert.equal((await db`select sum(delta)::int as n from film.ledger where uid=${a.id}`)[0].n,31)
+})
+
+test("Toss retirement preserves unused credit and open disputes, blocks old order replay",async()=>{
+ const {expireData}=await import("../supabase/functions/kkeujeok-api/lifecycle.mjs")
+ const {run}=tossClient(6401),token=(await run()).session,order=uuid()
+ const {id}=await session(db,pepper,token)
+ await run({token},order)
+ const [lot]=await purchases(db,id)
+ for(let n=0;n<11;n++)await useFilm(id)
+ await run({token},uuid())
+ await db`update film.accounts set toss_epoch=now()-interval '7 years' where uid=${id}`
+ await db`update film.toss_lots set credited=now()-interval '6 years' where uid=${id}`
+ await db`update film.ledger set created=now()-interval '6 years' where uid=${id} and event='toss-buy'`
+ await db`update film.jobs set changed=now()-interval '6 years',state='ack' where paid_lot=${lot.id}`
+ await db`insert into film.refund_cases(lot,reason,created) values(${lot.id},'other',now()-interval '6 years')`
+ await expireData(db)
+ assert.equal((await purchases(db,id)).length,2)
+ await db`update film.refund_cases set status='closed',resolved=now()-interval '5 years 1 day' where lot=${lot.id}`
+ await expireData(db)
+ assert.equal((await purchases(db,id)).length,1)
+ await assert.rejects(run({token},order))
+ assert.equal((await db`select balance from film.accounts where uid=${id}`)[0].balance,10)
+ assert.equal((await db`select sum(delta)::int as n from film.ledger where uid=${id}`)[0].n,10)
+ assert.equal((await db`select ref from film.toss_pending where uid=${id}`).length,0)
+})
+
+test("partial refund settlement evidence cannot be reused after old records are removed",async()=>{
+ const {expireData}=await import("../supabase/functions/kkeujeok-api/lifecycle.mjs")
+ const {run}=tossClient(6402),token=(await run()).session
+ const {id}=await session(db,pepper,token)
+ await run({token},uuid())
+ const [lot]=await purchases(db,id),ev="e".repeat(64)
+ await db`update film.toss_lots set used=9, recovered=1,credited=now()-interval '6 years' where id=${lot.id}`
+ await db`insert into film.refund_cases(lot,reason,status,created,resolved,evidence,units,paid_won) values
+   (${lot.id},'partial','confirmed',now()-interval '6 years',now()-interval '6 years',${ev},1,190)`
+ await db`insert into film.ledger(uid,event,ref,delta) values(${id},'toss-partial',${ev},-1)`
+ await db`update film.ledger set created=now()-interval '6 years' where uid=${id}`
+ await expireData(db)
+ assert.equal((await purchases(db,id)).length,0)
+ assert.equal((await db`select id from film.ledger where ref=${ev}`).length,0)
+ await assert.rejects(db`insert into film.ledger(uid,event,ref,delta) values(${id},'toss-partial',${ev},-1)`,/retired transaction/)
+ for (const role of ['anon','authenticated']) assert.equal((await db`select has_table_privilege(${role},'film.retired_orders','select,insert,update,delete') ok`)[0].ok,false)
 })

@@ -147,14 +147,18 @@ export function Login() {
     pending.current = true;
     wait(true);
     try {
-      await authenticate(auth, method, email, secret);
+      const review = method === "password" && origin && key
+        ? createClient(origin, key, {auth:{persistSession:false,autoRefreshToken:false,
+            detectSessionInUrl:false,storageKey:"doodlet-review-transient"}}).auth
+        : undefined;
+      await authenticate(auth, method, email, secret, review);
       if (method === "request") {
         switchTo("verify");
         msg("메일로 받은 인증번호를 입력해 주세요.");
       } else code("");
     } catch {
       code("");
-      msg(password ? "이메일과 비밀번호를 확인해 주세요." : "이메일과 인증번호, 연결을 확인해 주세요.");
+      msg(password ? "발급 계정과 사용 기간을 확인해 주세요. 일반 계정은 이메일 인증을 이용해 주세요." : "이메일과 인증번호, 연결을 확인해 주세요.");
     } finally {
       pending.current = false;
       wait(false);

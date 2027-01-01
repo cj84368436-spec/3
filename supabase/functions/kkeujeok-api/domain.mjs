@@ -1,3 +1,4 @@
+import {retired} from "./retention.mjs";
 import { createHmac } from "node:crypto";
 export const packs = new Map([
   ["kkeujeok.film.10", 10],
@@ -125,6 +126,7 @@ export async function verify(db, play, uid, token) {
   const consumed = offer.consumptionState === "CONSUMPTION_STATE_CONSUMED";
   const needed = await db.begin(async (t) => {
     await t`select pg_advisory_xact_lock(hashtextextended(${token},0))`;
+    check(!await retired(t,"play",token));
     const [old] =
       await t`select * from film.sales where token=${token} for update`;
     check(!(await t`select 1 from film.voids where token=${token}`).length);
@@ -155,6 +157,7 @@ export async function verify(db, play, uid, token) {
 export function refund(db, token) {
   return db.begin(async (t) => {
     await t`select pg_advisory_xact_lock(hashtextextended(${token},0))`;
+    if(await retired(t,"play",token)) return;
     await t`insert into film.voids values(${token}) on conflict do nothing`;
     const [s] =
       await t`update film.sales set refunded=true,refunded_at=now() where token=${token} and not refunded returning *`;

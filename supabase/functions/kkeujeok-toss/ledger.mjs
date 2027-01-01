@@ -1,3 +1,4 @@
+import {retired} from "../kkeujeok-api/retention.mjs";
 import { requestDeletion } from "../kkeujeok-api/lifecycle.mjs";
 import { identity, issue, session } from "./sessions.mjs";
 import { check, packs } from "../kkeujeok-api/domain.mjs";
@@ -85,6 +86,7 @@ export async function sync(
       400,
     );
     ref = digest("order:" + orderId);
+    check(!await retired(db,"toss",ref));
     if (token)
       await db`insert into film.toss_pending(ref,uid) values(${ref},${uid}) on conflict do nothing`;
     order = await request(
@@ -136,6 +138,7 @@ export async function sync(
     }
     if (order) {
       await t`select pg_advisory_xact_lock(hashtextextended(${ref},0))`;
+      check(!await retired(t,"toss",ref));
       const rows =
         await t`select uid,delta,event from film.ledger where ref=${ref} and event in ('toss-buy','toss-refund')`;
       check(

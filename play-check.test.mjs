@@ -48,7 +48,7 @@ for(const [name,env,ok] of [
 import {authenticate} from './login.ts';
 for (const [method,name,expected] of [
  ['request','signInWithOtp',{}],['verify','verifyOtp',{token:'123456',type:'email'}],
- ['password','signInWithPassword',{password:' 123456 '}]
+
 ]) test('login method '+method,async()=>{
  let calls=0;
  const auth={[name]:async input=>{
@@ -61,6 +61,23 @@ for (const [method,name,expected] of [
 });
 test('missing session, rejected credentials and blank input cannot log in',async()=>{
  for(const result of [{error:null,data:{session:null}},{error:{message:'invalid'}}])
-   await assert.rejects(authenticate({signInWithPassword:async()=>result},'password','test@example.invalid','fixture'),/Sign in failed/);
+   await assert.rejects(authenticate({},'password','test@example.invalid','fixture',{signInWithPassword:async()=>result}),/Sign in failed/);
  await assert.rejects(authenticate({},'password','test@example.invalid','  '),/Incomplete/);
 });
+test('unapproved or expired password sessions never open the local diary',async()=>{
+ let adopted=0, revoked=0
+ const session={access_token:'test-only',refresh_token:'mock'}
+ const now=Math.floor(Date.now()/1000)
+ for(const until of [undefined,now-1,String(now+90),now+90]){
+  const review={signInWithPassword:async input=>{
+    assert.equal(input.password,' test ')
+    return {data:{user:{app_metadata:{doodlet_review_until:until}},session}}
+  },signOut:async options=>{assert.equal(options.scope,'local');revoked++}}
+  const auth={setSession:async s=>{assert.deepEqual(s,session);adopted++;return {data:{session}}}}
+  const action=authenticate(auth,'password','test@example.invalid',' test ',review)
+  if(until===now+90)await action
+  else await assert.rejects(action,/Sign in failed/)
+ }
+ assert.equal(adopted,1)
+ assert.equal(revoked,3)
+})

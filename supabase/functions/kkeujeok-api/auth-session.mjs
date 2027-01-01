@@ -15,6 +15,13 @@ export async function authenticatedUser(db,getUser,jwt){
   if(!claims)return null;
   const user=await getUser(jwt);
   if(!user || user.id!==claims.sub)return null;
+  // Supabase Auth verifies the token above. User-editable metadata cannot grant access.
+  const methods=Array.isArray(claims.amr)?claims.amr.map(x=>x?.method):[];
+  if(!methods.includes("otp")){
+    const expires=user.app_metadata?.doodlet_review_until;
+    if(!methods.includes("password") || !Number.isSafeInteger(expires) ||
+      expires<=Math.floor(Date.now()/1000))return null;
+  }
   const [live]=await db`select 1 from auth.sessions where id=${claims.session_id} and user_id=${user.id}`;
   return live?user:null;
 }

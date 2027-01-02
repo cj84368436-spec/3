@@ -51,6 +51,24 @@ type Page =
   | "diary"
   | "shop"
   | "delete";
+function Manuscript({ memo }: { memo: string }) {
+  const chars = Array.from(memo.replace(/\r?\n/g, " "));
+  const columns = 10;
+  const rows = Math.max(3, Math.ceil(chars.length / columns));
+  return (
+    <div
+      className="manuscript"
+      style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+      role="img"
+      aria-label={memo || "빈 원고지"}
+    >
+      {Array.from({ length: rows * columns }, (_, i) => (
+        <span key={i} aria-hidden="true">{chars[i]}</span>
+      ))}
+    </div>
+  );
+}
+
 function Calendar({
   entries,
   open,
@@ -521,30 +539,27 @@ function App() {
             <img src={entry.png ?? art} alt={entry.png ? "AI 그림" : "샘플 그림"} />
             <small>{entry.png ? "AI 생성" : "AI 생성 샘플"} · 끄적끄적</small>
             <div className="paper" data-paper={entry.paper}>
-              {entry.memo}
+              {entry.paper === "원고지" ? <Manuscript memo={entry.memo} /> : entry.memo}
             </div>
           </div>
-          <nav>
-            <select
-              aria-label="종이"
-              value={entry.paper}
-              onChange={(e) => edit({ ...entry, paper: e.target.value })}
-            >
-              {["그림만", "줄노트", "원고지"].map((s) => (
-                <option key={s}>{s}</option>
+          <div className="diary-options">
+            <div role="group" aria-label="종이">
+              {["그림만", "줄노트", "원고지"].map((paper) => (
+                <button key={paper} type="button" aria-pressed={entry.paper === paper}
+                  onClick={() => edit({ ...entry, paper })}>
+                  {paper}
+                </button>
               ))}
-            </select>
-            <select
-              aria-label="날씨"
-              value={entry.weather}
-              onChange={(e) => edit({ ...entry, weather: e.target.value })}
-            >
-              <option value="">날씨</option>
-              {["맑음", "흐림", "비", "눈"].map((s) => (
-                <option key={s}>{s}</option>
+            </div>
+            <div role="group" aria-label="날씨">
+              {["맑음", "흐림", "비", "눈"].map((weather) => (
+                <button key={weather} type="button" aria-pressed={entry.weather === weather}
+                  onClick={() => edit({ ...entry, weather: entry.weather === weather ? "" : weather })}>
+                  {weather}
+                </button>
               ))}
-            </select>
-          </nav>
+            </div>
+          </div>
           <textarea
             aria-label="일기"
             placeholder="오늘의 이야기를 적어 보세요."

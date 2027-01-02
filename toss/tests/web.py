@@ -1,6 +1,6 @@
 """Run with npm run dev on loopback. Only the official SDK 3 mock is allowed."""
 from playwright.sync_api import sync_playwright
-import os, pathlib, struct
+import hashlib, os, pathlib, struct
 out=pathlib.Path(os.environ.get("CAPTURE_DIR","/tmp"))
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),args=['--no-sandbox'])
@@ -62,8 +62,61 @@ with sync_playwright() as p:
  snap('detail')
  page.get_by_label('일기',exact=True).fill('산책한 날')
  click('홈');click('계속 쓰기');assert page.locator('textarea').input_value()=='산책한 날'
- page.get_by_label('날씨').select_option(label='맑음')
- page.get_by_label('종이').select_option(label='줄노트')
+ def chip(group,name):
+  return page.get_by_role('group',name=group).get_by_role('button',name=name,exact=True)
+ rain=chip('날씨','비')
+ rain.click()
+ assert rain.get_attribute('aria-pressed')=='true' and '비' in page.locator('.sheet h2').inner_text()
+ rain.click()
+ assert rain.get_attribute('aria-pressed')=='false' and '비' not in page.locator('.sheet h2').inner_text()
+ chip('날씨','맑음').click()
+ memo=page.get_by_label('일기',exact=True)
+ sentence='오늘은 비가 왔다 흠 이거 칸을 넘어가네'
+ memo.fill(sentence)
+ for paper,tag in [('원고지','grid'),('줄노트','lined'),('그림만','plain')]:
+  chip('종이',paper).click()
+  assert chip('종이',paper).get_attribute('aria-pressed')=='true'
+  assert page.locator('.paper').text_content()==sentence
+  assert page.locator('.paper').evaluate('el=>el.scrollWidth<=el.clientWidth')
+  if tag=='grid':
+   cells=page.locator('.manuscript span')
+   assert cells.all_text_contents()==list(sentence)+['']*(30-len(sentence))
+   assert cells.evaluate_all("""cs=>cs.every((c,i)=>{
+    const box=c.getBoundingClientRect(), grid=c.parentElement.getBoundingClientRect()
+    return box.right<=grid.right+0.1 && box.bottom<=grid.bottom+0.1 &&
+      Math.abs(box.top-cs[Math.floor(i/10)*10].getBoundingClientRect().top)<0.1
+   })""")
+  elif tag=='lined':
+   assert page.locator('.paper').evaluate('el=>getComputedStyle(el).lineHeight')=='32px'
+  page.evaluate('window.scrollTo(0,0)')
+  snap(tag)
+  with page.expect_download(timeout=12000) as image:
+   click('이미지 저장')
+  image.value.save_as(str(out/f'toss-{tag}-export.png'))
+  if tag=='grid':
+   page.evaluate("""() => {
+    navigator.canShare = () => true
+    navigator.share = async ({files}) => {
+     const bytes = await files[0].arrayBuffer()
+     window.shared = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
+    }
+   }""")
+   click('이미지 공유')
+   page.wait_for_function('!!window.shared')
+   assert bytes(page.evaluate('window.shared'))==hashlib.sha256(image.value.path().read_bytes()).digest()
+   page.evaluate('() => {delete navigator.share; delete navigator.canShare}')
+ chip('종이','원고지').click()
+ memo.fill('가\n🌧'+'나'*28)
+ assert cells.count()==40 and cells.all_text_contents()[:3]==['가',' ','🌧']
+ page.set_viewport_size({'width':320,'height':568})
+ memo.fill('한'*300)
+ assert cells.count()==300 and page.locator('.manuscript').evaluate('el=>el.scrollWidth<=el.clientWidth')
+ page.set_viewport_size({'width':390,'height':844})
+ memo.fill('')
+ assert cells.count()==30
+ memo.fill('산책한 날')
+ chip('종이','줄노트').click()
+ print('paper + weather + export PASS',flush=True)
  click('일기 저장');click('홈');visible('필름 35장');page.reload();visible('필름 35장')
  click('그림일기');click('달력 보기');click('이전 달')
  assert page.locator('.grid img').count()==0

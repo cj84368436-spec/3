@@ -236,14 +236,49 @@ button.row {
   line-height: 32px;
 }
 .paper[data-paper="줄노트"] {
+  min-height: 96px;
   background: repeating-linear-gradient(white 0 31px, var(--sky) 31px 32px);
 }
-.paper[data-paper="원고지"] {
-  background:
-    linear-gradient(to right, var(--sky) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--sky) 1px, transparent 1px);
-  background-size: 32px 32px;
-  letter-spacing: 8px;
+.manuscript {
+  display: grid;
+  width: 100%;
+  box-sizing: border-box;
+  border-top: 1px solid var(--sky);
+  border-left: 1px solid var(--sky);
+}
+.manuscript span {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 1 / 1.15;
+  font-size: 20px;
+  line-height: 1;
+  white-space: pre;
+  border-right: 1px solid var(--sky);
+  border-bottom: 1px solid var(--sky);
+}
+.diary-options {
+  display: grid;
+  width: 100%;
+  gap: 6px;
+}
+.diary-options [role="group"] {
+  display: flex;
+  gap: 6px;
+}
+.diary-options button {
+  flex: 1;
+  border: 1px solid #dce6f1;
+  border-radius: 24px;
+  font-size: 20px;
+}
+.diary-options [aria-label="날씨"] button {
+  font-size: 18px;
+}
+.diary-options button[aria-pressed="true"] {
+  background: var(--sky);
+  border-color: var(--sky);
 }
 main textarea {
   width: 100%;

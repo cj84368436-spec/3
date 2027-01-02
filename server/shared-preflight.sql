@@ -1,0 +1,15 @@
+-- Read only. Nonzero activity requires review before live cutover.
+select clock_timestamp() at time zone 'UTC' as checked_utc,
+ (select row_to_json(h) from doodlet_ops.health h) as health,
+ (select count(*) from auth.users) as prior_auth_users,
+ (select count(*) from film.accounts) as prior_accounts,
+ (select count(*) from film.accounts where deletion_requested is not null and erased_at is null) as deleting,
+ (select count(*) from film.jobs where state in ('upload','queued','running','done')) as unfinished,
+ (select count(*) from storage.objects where bucket_id='kkeujeok-private') as files,
+ (select count(*) from film.sales) as play_orders,
+ (select count(*) from film.toss_lots) as toss_orders,
+ (select count(*) from film.toss_pending) as pending_toss,
+ (select count(*) from film.refund_cases where status='review') as refund_reviews,
+ (select count(*) from film.toss_sessions where expires>now()) as live_toss_sessions,
+ (select count(*) from auth.sessions where not_after is null or not_after>now()) as possible_play_sessions,
+ (select last_success at time zone 'UTC' from film.maintenance_health where singleton) as last_clean_utc;

@@ -41,7 +41,8 @@ if(release){
   for(const needle of [".createOneTimePurchaseOrder",process.env.VITE_DOODLET_ENDPOINT,
      "https://doodlet.apps.tossmini.com","transfer-v3","https://doodlet-policy.whang.chatgpt.site/transfer/"])
     assert.ok(js.includes(needle), "Missing release feature: "+needle);
-  assert.doesNotMatch(js,/eifblvimushksrvfhhdi|doodlet\.private-apps|무료 테스트 버전/);
+  if(process.env.VITE_DOODLET_SHARED!=="live")assert.doesNotMatch(js,/eifblvimushksrvfhhdi/);
+  assert.doesNotMatch(js,/doodlet\.private-apps|무료 테스트 버전/);
   for(const url of js.match(/https:\/\/[a-z0-9]+\.supabase\.co/g)??[])
     assert.equal(url,new URL(process.env.VITE_DOODLET_ENDPOINT).origin);
 }else if(qr){

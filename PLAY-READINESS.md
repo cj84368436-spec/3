@@ -6,7 +6,7 @@
 
 - GitHub의 doodlet-unsigned-demo는 앱 패키지 구조를 검사한다. 결제와 실제 사진 변환이 꺼져 있고 서명이 없어 Play에 올릴 수 없다.
 - EAS playTest는 내부 테스트용, production은 운영용이다. 각 환경에 EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_KEY(공개용), EXPO_PUBLIC_ENABLE_PLAY=yes가 필요하다. play-check.mjs가 빌드 프로필과 주소를 대조한다. 서버의 비밀키와 서명 파일은 저장소에 넣지 않는다.
-- 테스트는 kkeujeok-test만 허용한다. 운영 빌드에는 승인한 프로젝트 식별자를 DOODLET_PLAY_PROJECT_REF로 별도 지정한다. 주소와 일치하지 않으면 빌드를 중단한다. 운영은 Android 이메일 인증을 지원하는 별도 프로젝트를 지정한다. 토스 전용 운영 서버는 이메일 토큰을 거부하므로 Android에 연결하지 않는다.
+- 테스트는 kkeujeok-test만 허용한다. 운영 빌드에는 승인한 프로젝트 식별자를 DOODLET_PLAY_PROJECT_REF로 별도 지정한다. 주소와 일치하지 않으면 빌드를 중단한다. 운영은 같은 프로젝트를 사용하며 EXPO_PUBLIC_DOODLET_SHARED=live를 production에만 지정한다.
 - Play Console에서 앱 소유권과 패키지명, 업로드 키 등록 여부, 기존 versionCode를 먼저 확인한다. 기존 키가 있다면 재사용한다. 배포 시 새 버전 번호를 지정하고 Play App Signing과 연결한 업로드 키로 서명한다.
 - 서명 후 bundletool validate, jarsigner -verify 및 서명 인증서 대조, 실제 targetSdk·결제 의존성·권한·16KB 정렬 확인이 필요하다.
 
@@ -30,9 +30,6 @@
 
 사진을 AI 그림으로 변환할 때 필름 1장을 사용해요. 필름은 앱에서 구매할 수 있고, 생성 실패가 확인되면 사용한 필름을 돌려드려요. AI가 만든 그림은 실제 사진과 다를 수 있어요.
 
-## 운영 서버 연결 순서
+## 통합 운영 전환
 
-1. 새 Android 전용 프로젝트에서 이메일 OTP를 설정한다. 기존 테스트 계정과 사진, 주문 원장은 복사하지 않는다. docs/SUPABASE_EDGE.md를 따라 스키마, 비공개 kkeujeok-private 버킷과 정리 작업을 점검한다. 토스 로그인 함수는 배포하지 않는다.
-2. EAS playTest에는 preview 환경을, production에는 production 환경을 쓴다. 운영 환경과 kkeujeok-api 양쪽에 같은 DOODLET_PLAY_PROJECT_REF를 설정한다. 서버에 TOSS_ENV와 TOSS_PRODUCTION_REF를 설정하지 않는다. 결제 전환 전에는 PLAY_MODE와 GOOGLE_SERVICE_ACCOUNT_JSON을 비워 둔다. AI 활성화 설정도 별도 검증까지 비워 둔다.
-3. 내부 시험은 테스트 프로젝트에서만 PLAY_MODE=play-test로 한다. 운영 전환 시 서버에 PLAY_MODE=production과 검증용 서비스 계정을 설정한다. 코드 배포 전 기존 주문 처리 중단을 막기 위해 기존 결제 환경의 프로젝트 일치 여부와 미처리 건을 확인한다.
-4. node --test play-check.test.mjs server/play-project.test.mjs 를 실행한다. 이어서 내부 시험용 AAB는 eas build --platform android --profile playTest 로 생성한다. 운영 빌드는 승인된 업로드 키, 버전 번호와 심사 문서가 확인된 다음 production 프로필을 쓴다.
+[통합 서버 운영 절차](docs/SHARED-RELEASE.ko.md)를 따른다. playTest는 EAS preview 환경에서, production은 production 환경에서 빌드한다. 계정 삭제 웹페이지도 동일한 운영 설정을 사용한다. 기존 시험용 앱은 전환 후 운영 API에 연결할 수 없다.

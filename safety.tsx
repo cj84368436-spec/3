@@ -60,7 +60,7 @@ export function DeleteAccount({owner,email='',onAccepted}:Props){
  async function request(){
   if(!deletionConfig||busy)return
   wait(true)
-  const {origin,key,url}=deletionConfig
+  const {origin,key,url,sharedLive}=deletionConfig
   const headers={'Content-Type':'application/json',apikey:key}
   try{
    const email=address.trim()
@@ -75,7 +75,7 @@ export function DeleteAccount({owner,email='',onAccepted}:Props){
    if(!r.ok)throw Error()
    const session=await r.json()
    if(!session.user?.id||!session.access_token||(owner&&owner!==session.user.id))throw Error()
-   const response=await fetch(url+'/account/delete',{method:'POST',headers:{...headers,Authorization:'Bearer '+session.access_token},body:JSON.stringify({uid:session.user.id,confirm:'DELETE'})})
+   const response=await fetch(url+'/account/delete',{method:'POST',headers:{...headers,...(sharedLive?{"x-doodlet-build":"shared-live"}:{}),Authorization:'Bearer '+session.access_token},body:JSON.stringify({uid:session.user.id,confirm:'DELETE'})})
    if(response.status!==202)throw Error()
    finish(true);write('');set('');msg('삭제 요청을 접수했습니다. 서버 정리는 순차적으로 진행됩니다.')
    await onAccepted?.().catch(()=>msg('삭제 요청이 접수됐어요. 이 기기의 앱 데이터도 지워 주세요.'))

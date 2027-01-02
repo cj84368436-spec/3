@@ -10,11 +10,12 @@ export function tokenClaims(jwt){
     return claims;
   }catch{return null;}
 }
-export async function authenticatedUser(db,getUser,jwt){
+export async function authenticatedUser(db,getUser,jwt,since=null){
   const claims=tokenClaims(jwt);
   if(!claims)return null;
   const user=await getUser(jwt);
   if(!user || user.id!==claims.sub)return null;
+  if(since && !(Date.parse(user.created_at)>=Date.parse(since)))return null;
   // Supabase Auth verifies the token above. User-editable metadata cannot grant access.
   const methods=Array.isArray(claims.amr)?claims.amr.map(x=>x?.method):[];
   if(!methods.includes("otp")){

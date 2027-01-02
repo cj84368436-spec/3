@@ -1,5 +1,8 @@
 // A Play build and its Edge Function must independently pin the same project.
+import {sharedMode} from "./shared.mjs";
 export function playProjectAllowed(env) {
+  const shared=sharedMode(env);
+  if(shared.requested)return shared.live && env.PLAY_MODE==="production";
   const test = 'https://eifblvimushksrvfhhdi.supabase.co';
   if (env.TOSS_ENV === 'production') return false;
   if (env.PLAY_MODE === 'play-test') return env.SUPABASE_URL === test;

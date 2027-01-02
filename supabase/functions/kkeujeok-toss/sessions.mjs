@@ -19,13 +19,14 @@ export async function issue(t, secret, uid) {
   await t`insert into film.toss_sessions(digest,uid) values(${fingerprint(secret, "session:" + token)},${uid})`;
   return token;
 }
-export async function session(db, secret, token, recent = false) {
+export async function session(db, secret, token, recent = false, since = null) {
   if (!/^ts1_[a-f0-9]{64}$/.test(token ?? "") || !secret) return null;
   const [s] =
     await db`select s.uid as id,film.spendable(a.uid,a.balance) as balance from film.toss_sessions s join film.accounts a using(uid)
  where s.digest=${fingerprint(secret, "session:" + token)} and s.expires>clock_timestamp()
  and (not ${recent} or s.created>clock_timestamp()-interval '5 minutes')
- and a.deletion_requested is null and s.created>=a.toss_epoch`;
+ and a.deletion_requested is null and s.created>=a.toss_epoch
+ and (${since}::timestamptz is null or (a.created>=${since}::timestamptz and s.created>=${since}::timestamptz))`;
   return s ? { ...s, toss: true } : null;
 }
 export function authorized(header, expected) {

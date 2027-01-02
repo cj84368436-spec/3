@@ -772,7 +772,8 @@ test("Toss verified user limit stops order lookup and financial ledger survives 
  const ref=fingerprint(pepper,"order:"+order)
  const [{uid}]=await db`select uid from film.ledger where ref=${ref} and event='toss-buy'`
  const {requestDeletion,expireData}=await import("../supabase/functions/kkeujeok-api/lifecycle.mjs")
- await requestDeletion(db,uid)
+ await assert.rejects(requestDeletion(db,uid),{status:403})
+ await requestDeletion(db,uid,true)
  await erasePending(db,async()=>{})
  assert.equal((await db`select count(*)::int as n from film.ledger where ref=${ref} and event='toss-buy'`)[0].n,1)
  await db`update film.accounts set erased_at=now()-interval '100 days' where uid=${uid}`
@@ -1273,4 +1274,31 @@ test("partial refund settlement evidence cannot be reused after old records are 
  assert.equal((await db`select id from film.ledger where ref=${ev}`).length,0)
  await assert.rejects(db`insert into film.ledger(uid,event,ref,delta) values(${id},'toss-partial',${ev},-1)`,/retired transaction/)
  for (const role of ['anon','authenticated']) assert.equal((await db`select has_table_privilege(${role},'film.retired_orders','select,insert,update,delete') ok`)[0].ok,false)
+})
+
+test("shared service refuses cross-platform balances and deletion even for identical account IDs",async()=>{
+ const {requestDeletion}=await import("../supabase/functions/kkeujeok-api/lifecycle.mjs")
+ const {run}=tossClient(80401),token=(await run()).session
+ const {id}=await session(db,pepper,token)
+ await run({token},uuid())
+ await assert.rejects(init({...u(),id}),{status:403})
+ await assert.rejects(requestDeletion(db,id),{status:403})
+ assert.equal((await session(db,pepper,token)).balance,11)
+ const play=u()
+ await init(play)
+ await assert.rejects(requestDeletion(db,play.id,true),{status:403})
+ assert.equal((await init(play)).balance,1)
+ const cutoff=new Date(Date.now()+60000).toISOString()
+ assert.equal(await session(db,pepper,token,false,cutoff),null)
+ await assert.rejects(run({since:cutoff}),{status:403})
+})
+test("cutover rejects pre-release Play accounts even when the OTP session is fresh",async()=>{
+ const {authenticatedUser}=await import("../supabase/functions/kkeujeok-api/auth-session.mjs")
+ const a=u(), sid=uuid(),cutoff="2027-01-02T00:00:00.000Z"
+ const jwt=["mock",Buffer.from(JSON.stringify({sub:a.id,session_id:sid,amr:[{method:"otp"}]})).toString("base64url"),"mock"].join(".")
+ await db`insert into auth.sessions(id,user_id) values(${sid},${a.id})`
+ const check=created_at=>authenticatedUser(db,async()=>({...a,created_at}),jwt,cutoff)
+ assert.equal(await check("2026-12-31T00:00:00Z"),null)
+ assert.equal(await check(undefined),null)
+ assert.equal((await check("2027-01-03T00:00:00Z")).id,a.id)
 })

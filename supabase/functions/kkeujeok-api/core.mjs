@@ -10,7 +10,7 @@ const original = (j) => j.uid + "/" + j.id + ".jpg";
 const result = (j) => j.uid + "/" + j.id + ".png";
 const cors = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization,apikey,content-type,x-consent",
+  "Access-Control-Allow-Headers": "authorization,apikey,content-type,x-consent,x-doodlet-build",
   "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
   "Cache-Control": "no-store"
 };
@@ -130,7 +130,7 @@ export async function reconcile(db,play) {
     }
   }
 }
-export function createHandler({db,auth,bucket,config,quota,generate,play,defer,recent,removeUser,monitorKey="",tossTester="",tossPublic=false}) {
+export function createHandler({db,auth,bucket,config,quota,generate,play,defer,recent,removeUser,monitorKey="",tossTester="",tossPublic=false,playImages=true}) {
   return async (req)=>{
     try {
       if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
@@ -177,7 +177,7 @@ export function createHandler({db,auth,bucket,config,quota,generate,play,defer,r
       }
       const conf=await config();
       const uid=user.id;
-      const canGenerate=!!generate && (!user.toss || tossPublic || (!!tossTester && uid===tossTester));
+      const canGenerate=!!generate && (user.toss ? tossPublic || (!!tossTester && uid===tossTester) : playImages);
       if(path==="/account/delete"&&req.method==="POST"){
         const body=JSON.parse(new TextDecoder().decode(await readBounded(req,512)));
         check(body.confirm==="DELETE"&&body.uid===uid,400);

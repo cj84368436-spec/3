@@ -24,6 +24,7 @@ export async function sync(
     token = "",
     action = "login",
     qr = false,
+    since = null,
   } = {},
 ) {
   check(
@@ -44,7 +45,7 @@ export async function sync(
     );
   // Burn each code before exchanging it, even on ambiguous provider failure.
   // A legitimate retrial must obtain a new code. Origin is not authentication.
-  if (token) check(await session(db, secret, token), 401);
+  if (token) check(await session(db, secret, token,false,since), 401);
   const [{ started }] = await db`select clock_timestamp()::text as started`;
   await consumeLoginProof(
     db,
@@ -66,7 +67,7 @@ export async function sync(
   const digest = (value) => fingerprint(secret, value);
   const { hash, uid } = identity(secret, userKey);
   await limitVerifiedUser(db, hash, limits);
-  if (token) check((await session(db, secret, token))?.id === uid, 403);
+  if (token) check((await session(db, secret, token,false,since))?.id === uid, 403);
   if (action === "delete") {
     check(token && !orderId, 403);
     await request(
@@ -112,9 +113,10 @@ export async function sync(
   return db.begin(async (t) => {
     await t`insert into film.accounts(uid,toss_epoch) values(${uid},${started}) on conflict do nothing`;
     const [state] =
-      await t`select erased_at, toss_epoch<=${started} as fresh,toss_debt from film.accounts where uid=${uid} for update`;
-    check(state.fresh, 403);
-    if (token) check((await session(t, secret, token))?.id === uid, 401);
+      await t`select erased_at, toss_epoch<=${started} as fresh,toss_debt from film.accounts where uid=${uid} and toss_epoch is not null
+        and (${since}::timestamptz is null or created>=${since}::timestamptz) for update`;
+    check(state?.fresh, 403);
+    if (token) check((await session(t, secret, token,false,since))?.id === uid, 401);
     if (state.erased_at && !order && !token) {
       await t`update film.accounts set erased_at=null,deletion_requested=null,delete_attempt=null,
          balance=toss_debt,toss_epoch=clock_timestamp() where uid=${uid}`;

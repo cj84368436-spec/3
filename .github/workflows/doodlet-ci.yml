@@ -25,7 +25,7 @@ jobs:
           for profile in login image iap; do sh tests/qr-build.sh "$profile"; done
           npm run build
           npm run verify
-          VITE_DOODLET_ENDPOINT=https://aaaaaaaaaaaaaaaaaaaa.supabase.co/functions/v1/kkeujeok-toss npm run build:release
+          VITE_DOODLET_SHARED=live VITE_DOODLET_ENDPOINT=https://eifblvimushksrvfhhdi.supabase.co/functions/v1/kkeujeok-toss npm run build:release
         working-directory: toss
       - name: Mock browser regression
         working-directory: toss

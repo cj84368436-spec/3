@@ -59,7 +59,7 @@ Deno.serve(async (req) => {
     if (path === "catalog") {
       if (!qr || !token)
         return new Response(null, {status: 403, headers});
-      const owner = await session(db, env.TOSS_HMAC_SECRET, token);
+      const owner = await session(db, env.TOSS_HMAC_SECRET, token,false,runtime.since);
       if (!owner) return new Response(null, {status: 401, headers});
       if (!runtime.canBuy(owner.id))
         return new Response(null, {status: 403, headers});
@@ -89,6 +89,7 @@ Deno.serve(async (req) => {
       proof,
       {
         welcomeMode: env.TOSS_WELCOME_MODE ?? "disabled",
+        since:runtime.since,
         source,
         qr,
         action,

@@ -18,3 +18,9 @@ test("default stays offline, release rejects test endpoints, flags and malformed
  for(const endpoint of ["",live.VITE_DOODLET_ENDPOINT+"?debug",live.VITE_DOODLET_ENDPOINT.replace("a".repeat(20),"eifblvimushksrvfhhdi")])
   assert.throws(()=>validateProfile({...live,VITE_DOODLET_ENDPOINT:endpoint}));
 });
+test("shared release requires both the exact endpoint and an explicit flag",()=>{
+ const shared={...live,VITE_DOODLET_ENDPOINT:qrTarget,VITE_DOODLET_SHARED:"live"};
+ assert.equal(validateProfile(shared),true);
+ for(const invalid of [{...shared,VITE_TOSS_IMAGE_TEST:"sandbox"},{...login,VITE_DOODLET_SHARED:"live"},{...live,VITE_DOODLET_SHARED:"live"}])
+  assert.throws(()=>validateProfile(invalid));
+});

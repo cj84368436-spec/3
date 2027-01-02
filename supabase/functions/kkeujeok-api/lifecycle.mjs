@@ -4,8 +4,10 @@ import {verify} from './domain.mjs'
 // Deletion is durable before returning 202. A concurrent reservation takes the same account lock.
 export async function requestDeletion(db,uid,toss=false) {
  await db.begin(async t=>{
-   await t`insert into film.accounts(uid,deletion_requested) values(${uid},now())
-     on conflict(uid) do update set deletion_requested=coalesce(film.accounts.deletion_requested,now())`
+   const [owner]=await t`insert into film.accounts(uid,deletion_requested,toss_epoch) values(${uid},now(),case when ${toss} then clock_timestamp() end)
+     on conflict(uid) do update set deletion_requested=coalesce(film.accounts.deletion_requested,now())
+     where (film.accounts.toss_epoch is not null)=${toss} returning uid`
+   if(!owner)throw Object.assign(Error("account provider mismatch"),{status:403})
    if(toss)await t`update film.accounts set toss_epoch=clock_timestamp() where uid=${uid}`
    await t`delete from film.toss_sessions where uid=${uid}`
    await t`delete from film.reports where uid=${uid}`

@@ -23,11 +23,12 @@ export const connected =
 const project = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const origin = project && /^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(project) ? project.replace(/\/$/, "") : undefined;
 const testOrigin = "https://eifblvimushksrvfhhdi.supabase.co";
+const sharedLive=mode==="production" && process.env.EXPO_PUBLIC_DOODLET_SHARED==="live" && origin===testOrigin;
 const matchesEnvironment = mode === "play-test" ? origin === testOrigin
-  : mode === "production" && origin !== testOrigin;
+  : mode === "production" && (origin !== testOrigin || sharedLive);
 const url = matchesEnvironment && origin ? origin + "/functions/v1/kkeujeok-api" : undefined;
 const key = process.env.EXPO_PUBLIC_SUPABASE_KEY;
-export const deletionConfig = url && origin && key?.startsWith("sb_publishable_") ? {url,origin,key} : null;
+export const deletionConfig = url && origin && key?.startsWith("sb_publishable_") ? {url,origin,key,sharedLive} : null;
 export const auth =
   connected &&
   project?.startsWith("https://") &&
@@ -63,6 +64,7 @@ export async function api(path: string, body?: Uint8Array | string, owner?:strin
       headers: {
         Authorization: "Bearer " + session.access_token,
         apikey: key!,
+        ...(sharedLive ? {"x-doodlet-build":"shared-live"} : {}),
         "Content-Type":
           typeof body === "string" ? "application/json" : "image/jpeg",
         "X-Consent": "transfer-v2",

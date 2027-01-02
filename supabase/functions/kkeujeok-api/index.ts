@@ -1,3 +1,4 @@
+import {route,sharedMode,imageAccess} from "./shared.mjs";
 import {playProjectAllowed} from "./play-project.mjs";
 import {mode} from "../kkeujeok-toss/mode.mjs";
 declare const EdgeRuntime: {waitUntil(promise:Promise<unknown>):void};
@@ -18,7 +19,9 @@ const supabase = createClient(env.SUPABASE_URL, secret, {
 const db = postgres(env.SUPABASE_DB_URL, { prepare: false, max: 2, connect_timeout: 8, idle_timeout: 10 });
 const quota = {unit:+env.MAX_WON_PER_CALL,day:+env.DAY_WON,month:+env.MONTH_WON,perUser:+env.USER_DAILY,userDay:+env.USER_DAY_WON,userMonth:+env.USER_MONTH_WON};
 const runtime = mode(env);
-const generate = env.ENABLE_IMAGE_API === "approved" && (env.TRANSFER_NOTICE_APPROVED === "v2" || runtime.publicImages) && env.OPENAI_API_KEY && compatibleImage(env) &&
+const shared = sharedMode(env);
+const images = imageAccess(env,runtime);
+const generate = env.ENABLE_IMAGE_API === "approved" && (images.play || images.toss) && env.OPENAI_API_KEY && compatibleImage(env) &&
   Object.values(quota).every(x=>Number.isSafeInteger(x)&&x>0)
   ? imageProvider(env) : null;
 const play = playProjectAllowed(env) ? playProvider(env) : null;
@@ -26,8 +29,8 @@ const handler = createHandler({
   db, bucket: supabase.storage.from("kkeujeok-private"),
   monitorKey:env.MONITOR_READ_KEY??"",
   auth: (jwt:string)=>jwt.startsWith("ts1_")?
-   (runtime.enabled?session(db,env.TOSS_HMAC_SECRET,jwt):null)
-   :env.TOSS_ENV==="production"?null:authenticatedUser(db,async (token:string)=>(await supabase.auth.getUser(token)).data.user,jwt),
+   (runtime.enabled?session(db,env.TOSS_HMAC_SECRET,jwt,false,shared.since):null)
+   :env.TOSS_ENV==="production" && !shared.live?null:authenticatedUser(db,async (token:string)=>(await supabase.auth.getUser(token)).data.user,jwt,shared.since),
   // getUser(jwt) has already authenticated this exact token. Require a live, recent session.
   recent: (jwt:string,uid:string)=>recentlyReauthenticated(db,jwt,uid),
   removeUser: async (uid:string)=>{
@@ -37,20 +40,17 @@ const handler = createHandler({
   config: async () => (await db`select claim_pepper from film.edge_config where singleton=true`)[0],
   tossTester: env.TOSS_ENV==="sandbox" && env.TOSS_TEST_ENABLED==="approved"
     && env.TOSS_IMAGE_TEST==="approved" ? env.TOSS_IMAGE_TEST_UID : "",
-  tossPublic:runtime.publicImages,
+  tossPublic:runtime.publicImages,playImages:images.play,
   quota,generate,play,
   defer: (promise: Promise<unknown>) => EdgeRuntime.waitUntil(promise),
 });
 Deno.serve(async (req: Request) => {
-  if (env.TOSS_ENV !== "production") return handler(req);
-  const origin = req.headers.get("origin");
-  if (origin && (!runtime.production || origin !== runtime.origin))
-    return new Response(null, {status:403});
-  if (req.headers.get("authorization")?.startsWith("Bearer ts1_") && origin !== runtime.origin)
-    return new Response(null, {status:403});
-  const response = await handler(req);
-  const headers = new Headers(response.headers);
-  headers.set("Access-Control-Allow-Origin", runtime.origin);
-  headers.append("Vary", "Origin");
-  return new Response(response.body, {status:response.status,headers});
+  const origin=route(env,runtime,req);
+  if(origin===false)return new Response(null,{status:403});
+  const response=await handler(req);
+  const headers=new Headers(response.headers);
+  if(origin) headers.set("Access-Control-Allow-Origin",origin);
+  else headers.delete("Access-Control-Allow-Origin");
+  headers.append("Vary","Origin");
+  return new Response(response.body,{status:response.status,headers});
 });

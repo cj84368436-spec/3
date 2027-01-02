@@ -37,7 +37,7 @@ export function account(db, user, pepper) {
         await t`insert into film.free_claims values(${hash},${uid}) on conflict do nothing returning uid`;
       if (claim.length) await post(t, uid, "welcome", uid, 1);
     }
-    const [current]=await t`select balance,play_id from film.accounts where uid=${uid} and deletion_requested is null`;
+    const [current]=await t`select balance,play_id from film.accounts where uid=${uid} and toss_epoch is null and deletion_requested is null`;
     check(current,403);
     return current;
   });
@@ -101,7 +101,7 @@ export async function verify(db, play, uid, token) {
     400,
   );
   const p = await play.get(token);
-  const [a] = await db`select play_id from film.accounts where uid=${uid}`;
+  const [a] = await db`select play_id from film.accounts where uid=${uid} and toss_epoch is null`;
   check(
     !!a?.play_id && a.play_id === p.obfuscatedExternalAccountId &&
       !!p.testPurchaseContext === play.test,

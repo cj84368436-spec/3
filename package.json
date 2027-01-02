@@ -10,7 +10,8 @@
     "build": "expo export -p web",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "postbuild": "node scripts/web-route.mjs"
+    "postbuild": "node scripts/web-route.mjs",
+    "eas-build-post-install": "node play-check.mjs"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "끄적",
+    "name": "끄적끄적",
     "slug": "kkeujeok",
     "scheme": "kkeujeok",
     "platforms": ["android", "ios", "web"],
@@ -33,6 +33,7 @@
     },
     "android": {
       "package": "com.kkeujeok.diary",
+      "icon": "./toss/docs/promo-b/app-icon.png",
       "versionCode": 1,
       "allowBackup": false,
       "edgeToEdgeEnabled": true,
@@ -52,3 +53,4 @@
     }
   }
 }
+

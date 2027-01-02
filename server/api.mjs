@@ -3,17 +3,11 @@ import postgres from "postgres";
 import sharp from "sharp";
 import { createClient } from "@supabase/supabase-js";
 import { GoogleAuth } from "google-auth-library";
-import { readFileSync } from "node:fs";
+import { prompt, releaseModel, releaseQuality } from "../supabase/functions/kkeujeok-api/prompt.mjs";
+import { compatibleImage } from "../supabase/functions/kkeujeok-api/providers.mjs";
 import { pathToFileURL } from "node:url";
 import { check, account, reserve, settle, verify, refund } from "./domain.mjs";
 const env = process.env;
-const prompt = readFileSync(
-  new URL("../docs/IMAGE_PROMPT.md", import.meta.url),
-  "utf8",
-)
-  .split("## 2.")[0]
-  .split("v1.0)")[1]
-  .trim();
 const input = (j) => j.uid + "/" + j.id + ".jpg",
   output = (j) => j.uid + "/" + j.id + ".png";
 const limits = {
@@ -152,16 +146,16 @@ async function generate(image) {
   const form = new FormData();
   form.append("image", image, "photo.jpg");
   for (const [k, v] of Object.entries({
-    model: env.IMAGE_MODEL,
+    model: releaseModel,
     store: "false",
     prompt,
     n: "1",
-    quality: env.IMAGE_QUALITY || "low",
+    quality: releaseQuality,
     size: "auto",
     output_format: "png",
   }))
     form.append(k, v);
-  check(prompt.length > 100 && env.IMAGE_MODEL);
+  check(prompt.length > 100 && compatibleImage(env));
   const r = await fetch("https://api.openai.com/v1/images/edits", {
     method: "POST",
     headers: { Authorization: "Bearer " + env.OPENAI_API_KEY },
@@ -252,7 +246,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const ai =
     env.ENABLE_IMAGE_API === "approved" &&
     env.OPENAI_API_KEY &&
-    env.IMAGE_MODEL &&
+    compatibleImage(env) &&
     Object.values(limits).every((x) => Number.isSafeInteger(x) && x > 0);
   const play = ["production", "play-test"].includes(env.PLAY_MODE)
     ? publisher()

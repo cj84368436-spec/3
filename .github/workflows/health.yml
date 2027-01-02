@@ -1,0 +1,32 @@
+name: Kkeujeok private health check
+on:
+  schedule:
+    - cron: '3,18,33,48 * * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    if: vars.KKEUJEOK_MONITOR_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Report category only through GitHub workflow failure notifications
+        env:
+          PROJECT: ${{ vars.KKEUJEOK_TEST_PROJECT }}
+          KEY: ${{ secrets.KKEUJEOK_MONITOR_READ_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,re
+          class Direct(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args): return None
+          try:
+              project=os.environ['PROJECT']
+              if not re.fullmatch('[a-z]{20}',project): raise ValueError()
+              req=urllib.request.Request('https://'+project+'.supabase.co/functions/v1/kkeujeok-api/monitor',headers={'x-monitor-key':os.environ['KEY']})
+              with urllib.request.build_opener(Direct).open(req,timeout=15) as res:
+                  flags=json.loads(res.read(512))
+              bad=[k for k in ('heartbeat','storage','payment','jobs','budget') if flags.get(k) is not False]
+          except Exception:
+              bad=['unreachable']
+          if bad: raise SystemExit('Kkeujeok alert: '+','.join(bad))
+          PY

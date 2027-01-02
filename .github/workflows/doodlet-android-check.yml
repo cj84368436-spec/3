@@ -1,0 +1,60 @@
+name: Doodlet Android bundle check
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/doodlet-android-check.yml'
+      - 'app/**'
+      - 'app.json'
+      - '*.tsx'
+      - '*.ts'
+      - 'play-check*.mjs'
+      - 'eas.json'
+      - 'package.json'
+      - 'assets/**'
+      - 'toss/docs/promo-b/app-icon.png'
+      - 'package-lock.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_PUBLIC_MODE: demo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: node --test play-check.test.mjs
+      - run: npx expo prebuild --platform android --no-install
+      - name: Build unsigned QA bundle without upload credentials
+        working-directory: android
+        run: |
+          sed -i '/^        release {/,/^        }/s/signingConfig signingConfigs.debug/signingConfig null/' app/build.gradle
+          grep -q 'signingConfig null' app/build.gradle
+          chmod +x gradlew
+          ./gradlew :app:bundleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --max-workers=2
+          mkdir -p qa
+          cp app/build/outputs/bundle/release/app-release.aab qa/doodlet-unsigned-demo.aab
+          unzip -Z1 qa/doodlet-unsigned-demo.aab > qa/entries.txt
+          for abi in arm64-v8a x86_64; do
+            grep -Fx "base/lib/$abi/libreactnative.so" qa/entries.txt
+          done
+          if grep -Ei '^META-INF/.*\.(DSA|RSA|EC|SF)$' qa/entries.txt; then exit 1; fi
+          sha256sum qa/*.aab > qa/checksum.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: doodlet-unsigned-demo
+          path: android/qa/
+          retention-days: 5

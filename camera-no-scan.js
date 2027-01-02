@@ -1,0 +1,1 @@
+exports.useWebQRScanner = function useWebQRScanner() {};

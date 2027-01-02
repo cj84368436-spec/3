@@ -1,3 +1,4 @@
+import {authenticate, type Method} from "./login";
 import React, { useEffect, useRef, useState } from "react";
 import {
   AppState,
@@ -14,7 +15,7 @@ import { File, Paths } from "expo-file-system";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { randomUUID } from "expo-crypto";
 import { fetch } from "expo/fetch";
-import {recoverPurchases} from "./recovery";
+import {checkPlayOrder, filmLabel, filmProducts, recoverPurchases} from "./recovery";
 import type { Purchase } from "expo-iap";
 export const mode = process.env.EXPO_PUBLIC_MODE;
 export const connected =
@@ -22,11 +23,12 @@ export const connected =
 const project = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const origin = project && /^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(project) ? project.replace(/\/$/, "") : undefined;
 const testOrigin = "https://eifblvimushksrvfhhdi.supabase.co";
+const sharedLive=mode==="production" && process.env.EXPO_PUBLIC_DOODLET_SHARED==="live" && origin===testOrigin;
 const matchesEnvironment = mode === "play-test" ? origin === testOrigin
-  : mode === "production" && origin !== testOrigin;
+  : mode === "production" && (origin !== testOrigin || sharedLive);
 const url = matchesEnvironment && origin ? origin + "/functions/v1/kkeujeok-api" : undefined;
 const key = process.env.EXPO_PUBLIC_SUPABASE_KEY;
-export const deletionConfig = url && origin && key?.startsWith("sb_publishable_") ? {url,origin,key} : null;
+export const deletionConfig = url && origin && key?.startsWith("sb_publishable_") ? {url,origin,key,sharedLive} : null;
 export const auth =
   connected &&
   project?.startsWith("https://") &&
@@ -62,6 +64,7 @@ export async function api(path: string, body?: Uint8Array | string, owner?:strin
       headers: {
         Authorization: "Bearer " + session.access_token,
         apikey: key!,
+        ...(sharedLive ? {"x-doodlet-build":"shared-live"} : {}),
         "Content-Type":
           typeof body === "string" ? "application/json" : "image/jpeg",
         "X-Consent": "transfer-v2",
@@ -130,71 +133,69 @@ function Action({
 }
 export function Login() {
   const [email, set] = useState(""),
-    [otp, code] = useState(""),
-    [sent, send] = useState(false),
+    [secret, code] = useState(""),
+    [method, change] = useState<Method>("request"),
     [busy, wait] = useState(false),
     [message, msg] = useState("");
+  const pending = useRef(false);
+  const password = method === "password";
+  function switchTo(next: Method) {
+    change(next);
+    code("");
+    msg("");
+  }
   async function sign() {
-    if (!auth || busy) return;
+    if (!auth || pending.current) return;
+    pending.current = true;
     wait(true);
     try {
-      const params = { email: email.trim() };
-      const { error } = sent
-        ? await auth.verifyOtp({ ...params, token: otp.trim(), type: "email" })
-        : await auth.signInWithOtp(params);
-      if (error) throw error;
-      send(true);
-      msg("메일로 받은 인증번호를 입력해 주세요.");
+      const review = method === "password" && origin && key
+        ? createClient(origin, key, {auth:{persistSession:false,autoRefreshToken:false,
+            detectSessionInUrl:false,storageKey:"doodlet-review-transient"}}).auth
+        : undefined;
+      await authenticate(auth, method, email, secret, review);
+      if (method === "request") {
+        switchTo("verify");
+        msg("메일로 받은 인증번호를 입력해 주세요.");
+      } else code("");
     } catch {
-      msg("이메일과 인증번호, 연결을 확인해 주세요.");
+      code("");
+      msg(password ? "발급 계정과 사용 기간을 확인해 주세요. 일반 계정은 이메일 인증을 이용해 주세요." : "이메일과 인증번호, 연결을 확인해 주세요.");
     } finally {
+      pending.current = false;
       wait(false);
     }
   }
   if (!auth) return <Text>서버 연결 설정이 필요해요.</Text>;
   return (
     <View style={{ gap: 12 }}>
-      <Text>
-        필름을 보관할 이메일을 인증해 주세요. 같은 계정으로 다시 로그인하면
-        잔액을 불러와요.
-      </Text>
-      <TextInput
-        style={{ minHeight: 48, borderBottomWidth: 1 }}
-        autoCapitalize="none"
-        keyboardType={sent ? "number-pad" : "email-address"}
-        placeholder={sent ? "인증번호" : "이메일"}
-        value={sent ? otp : email}
-        onChangeText={sent ? code : set}
-      />
-      <Action
-        label={sent ? "로그인" : "인증번호 받기"}
-        onPress={sign}
-        disabled={busy}
-      />
-      {sent && (
-        <Action
-          label="이메일 다시 입력"
-          onPress={() => {
-            send(false);
-            code("");
-            msg("");
-          }}
-        />
-      )}
-      <Text>{message}</Text>
+      <Text>{password ? "비밀번호를 발급받은 계정으로 로그인해 주세요." :
+        "필름을 보관할 이메일을 인증해 주세요. 같은 계정으로 다시 로그인하면 잔액을 불러와요."}</Text>
+      {method !== "verify" &&
+        <TextInput key="email" style={{ minHeight: 48, borderBottomWidth: 1 }}
+          editable={!busy} autoCapitalize="none" autoCorrect={false}
+          keyboardType="email-address" placeholder="이메일" accessibilityLabel="이메일"
+          value={email} onChangeText={set} />}
+      {method !== "request" &&
+        <TextInput key={method} style={{ minHeight: 48, borderBottomWidth: 1 }}
+          editable={!busy} autoCapitalize="none" autoCorrect={false} secureTextEntry={password}
+          keyboardType={password ? "default" : "number-pad"}
+          accessibilityLabel={password ? "비밀번호" : "인증번호"}
+          placeholder={password ? "비밀번호" : "인증번호"} value={secret} onChangeText={code} />}
+      <Action label={method === "request" ? "인증번호 받기" : "로그인"}
+        onPress={sign} disabled={busy || !email.trim() || (method!=="request" && !secret.trim())} />
+      <Action disabled={busy} label={method==="request" ? "비밀번호로 로그인" : password ? "이메일 인증으로 돌아가기" : "이메일 다시 입력"}
+        onPress={()=>switchTo(method==="request" ? "password" : "request")} />
+      <Text accessibilityLiveRegion="polite">{message}</Text>
     </View>
   );
 }
-const items = [
-  { id: "kkeujeok.film.12", n: 12, price: "1,500원" },
-  { id: "kkeujeok.film.30", n: 30, price: "3,300원" },
-];
 export function useFilmShop({
   account,
   refresh,
 }: {
   account: Account | undefined;
-  refresh: () => void;
+  refresh: () => Promise<Account|undefined>;
 }) {
   const [prices, set] = useState<Record<string, string>>({}),
     [message, msg] = useState(""),
@@ -202,6 +203,7 @@ export function useFilmShop({
   const lock = useRef(false);
   const retry = useRef<()=>Promise<void>>(async()=>{});
   const started = useRef(0);
+  const epoch = useRef(0);
   const enabled =
     Platform.OS === "android" &&
     !!account &&
@@ -216,10 +218,15 @@ export function useFilmShop({
     wait(false);
   }
   useEffect(() => {
+    epoch.current++;
+    set({});
+    end("");
     if (!iap) return;
     let alive = true;
     const processing = new Set<string>();
     async function verify(p: Purchase) {
+      if (!alive || !filmProducts.some(x=>x.id===p.productId)) return;
+      epoch.current++;
       const token = p.purchaseToken;
       if (p.purchaseState === "pending") {
         lock.current = true;
@@ -251,13 +258,15 @@ export function useFilmShop({
       }
     }
     const a = iap.purchaseUpdatedListener(verify),
-      b = iap.purchaseErrorListener((e) =>
+      b = iap.purchaseErrorListener((e) => {
+        if(!alive)return;
+        epoch.current++;
         end(
           e.code === "user-cancelled"
             ? "결제를 취소했어요."
             : "결제하지 못했어요. 구매 내역을 확인해 주세요.",
-        ),
-      );
+        );
+      });
     let querying=false;
     async function restore() {
       if (!iap || !alive || querying) return;
@@ -287,15 +296,16 @@ export function useFilmShop({
         await restore();
         const ps = await iap.fetchProducts({
           type: "in-app",
-          skus: items.map((x) => x.id),
+          skus: filmProducts.map((x) => x.id),
         });
         if (alive)
           set(
             Object.fromEntries((ps || []).map((x) => [x.id, x.displayPrice])),
           );
       })
-      .catch(() => end("Play 스토어 연결을 확인해 주세요."));
+      .catch(() => {if(alive)end("Play 스토어 연결을 확인해 주세요.");});
     return () => {
+      epoch.current++;
       alive = false;
       clearInterval(timer);retry.current=async()=>{};
       a.remove();
@@ -305,11 +315,29 @@ export function useFilmShop({
     };
   }, [iap, account?.play_id]);
   async function buy(id: string) {
-    if (!iap || !account || lock.current) return;
+    if (!iap || !account || !prices[id] || lock.current) return;
+    const attempt=++epoch.current;
     lock.current = true;
     wait(true);
-    started.current=Date.now();msg("Play에서 구매를 확인해 주세요.");
+    started.current=Date.now();msg("이전 주문과 가격을 확인하고 있어요.");
     try {
+      const result=await checkPlayOrder(id,prices[id],account,
+        ()=>iap.getAvailablePurchases(),refresh,
+        ()=>iap.fetchProducts({type:"in-app",skus:[id]}));
+      if(attempt!==epoch.current||!lock.current)return;
+      if(result==="restore"){
+        end("기존 주문을 먼저 확인할게요.");
+        await retry.current();
+        return;
+      }
+      if(result==="wallet")return end("잔액이나 계정이 바뀌었거나 확인할 수 없어요. 다시 확인해 주세요.");
+      if(result==="price"){
+        const ps=await iap.fetchProducts({type:"in-app",skus:filmProducts.map(x=>x.id)});
+        if(attempt!==epoch.current)return;
+        set(Object.fromEntries((ps||[]).map(x=>[x.id,x.displayPrice])));
+        return end("상품 가격을 다시 확인한 뒤 선택해 주세요.");
+      }
+      msg("Play에서 구매를 확인해 주세요.");
       await iap.requestPurchase({
         type: "in-app",
         request: {
@@ -317,19 +345,19 @@ export function useFilmShop({
         },
       });
     } catch {
-      end("구매를 완료하지 못했어요.");
+      if(attempt===epoch.current)end("구매 상태를 확인하지 못했어요. 구매 내역을 확인해 주세요.");
     }
   }
   return (
     <View style={{ gap: 12 }}>
       <Text>구매한 필름은 만료되지 않아요.</Text>
-      {items.map((x) => (
+      {account && account.balance < 0 && <Text accessibilityRole="alert">이전 구매 환불로 이미 사용한 필름 {-account.balance}장이 미정산 상태예요. 구매 시 아래 수량에서 먼저 차감돼요.</Text>}
+      <Text>AI 변환에 실패하면 필름을 돌려드려요. 결제 취소·환불 문의는 cjen8436@gmail.com으로 보내 주세요.</Text>
+      {filmProducts.map((x) => (
         <Action
           key={x.id}
           disabled={!enabled || !prices[x.id] || busy}
-          label={
-            "필름 " + x.n + "장 · " + (prices[x.id] || "예정가 " + x.price)
-          }
+          label={filmLabel(x, prices[x.id]) + (account && account.balance < 0 ? " · 구매 후 사용 가능 " + Math.max(0, x.n + account.balance) + "장" : "")}
           onPress={() => buy(x.id)}
         />
       ))}
@@ -346,3 +374,4 @@ export function useFilmShop({
     </View>
   );
 }
+
